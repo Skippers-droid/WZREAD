@@ -1,0 +1,145 @@
+# WZRead DMCA, Third-Party Extension, and Security Disclaimer
+
+**Last Updated:** December 17, 2026
+
+## 1. Overview
+
+WZRead is an application that provides a core framework and user interface for accessing comics, manga, novels, anime-related resources, and other supported media through third-party extensions.
+
+WZRead is designed to function as a reader and browser for extensions that users independently choose to install. The core application and its interface are maintained separately from third-party extensions.
+
+WZRead does not operate as a content-hosting or content-distribution service for media retrieved through third-party extensions.
+
+## 2. No Hosting or Distribution of Third-Party Content
+
+WZRead does not itself host, publish, or distribute the third-party media content accessed through extensions.
+
+Content displayed or retrieved through an extension may originate from independent websites, APIs, servers, or other external providers. WZRead does not claim ownership of that content and does not guarantee that it is authorized, accurate, available, or lawful to access.
+
+The ability to access external content through WZRead does not constitute authorization from the relevant copyright holder.
+
+## 3. Third-Party Extensions and Responsibility
+
+Extensions available for use with WZRead are independent third-party components. They may be developed, distributed, hosted, and maintained by individuals or organizations unrelated to the WZRead developer.
+
+The WZRead owner and developer do not control the internal implementation, external connections, content sources, or independent operations of third-party extensions.
+
+**The WZRead owner does not undertake to investigate, moderate, verify, maintain, repair, or resolve complaints concerning third-party extensions or content retrieved through them.**
+
+This includes, but is not limited to:
+
+- Copyright infringement and unauthorized distribution of content.
+- Illegal, unauthorized, or inappropriate material provided by an extension.
+- Broken extensions, unavailable sources, or inaccurate content.
+- Data collection, tracking, telemetry, or network activity performed by an extension.
+- Malicious behavior, vulnerabilities, or other harmful actions originating from an extension or its external services.
+
+Users are responsible for deciding which extensions to install and use. Users should independently assess the trustworthiness of an extension and the services it accesses.
+
+WZRead does not guarantee that third-party extensions are safe, lawful, secure, or free from malicious behavior.
+
+## 4. Copyright Complaints and DMCA Notices
+
+Copyright complaints, takedown requests, and other allegations concerning third-party extensions or content accessed through them must be directed to the party responsible for the relevant material.
+
+Depending on the circumstances, this may be:
+
+- The developer or distributor of the third-party extension.
+- The website, server, or service hosting the allegedly infringing material.
+- The platform hosting or distributing the extension.
+- The relevant content provider or copyright holder's designated reporting channel.
+
+The WZRead owner does not undertake to process or resolve complaints against independent third-party extensions or external content providers.
+
+For copyright complaints involving material hosted on GitHub, use GitHub's official reporting process:
+
+https://github.com/contact/dmca
+
+Complaints about material hosted elsewhere should be directed to the applicable hosting platform or responsible provider.
+
+This policy does not prevent users or rights holders from exercising any rights available to them under applicable law.
+
+## 5. Application-Level Security
+
+WZRead implements application-level security measures intended to protect users and their local data. Depending on the platform and enabled functionality, these measures may include:
+
+- Secure handling and storage of sensitive application data.
+- Restrictions or controls over extension access to application-managed files and resources.
+- Controls intended to reduce unauthorized access to local data or files.
+- Application-level safeguards against unintended or unauthorized file operations.
+
+These safeguards apply only to the extent supported by the relevant implementation and platform. They do not constitute a guarantee that every extension or every possible attack is safe.
+
+Users should understand that extensions may execute code, access resources, or communicate with external services in ways that depend on the extension architecture and the permissions available to them.
+
+## 6. Extension Security Limitations
+
+**WZRead does not guarantee complete protection against malicious or compromised third-party extensions.**
+
+In particular, application-level safeguards may not prevent an extension from:
+
+- Communicating with external servers or third-party services.
+- Exposing the user's public IP address to a remote server.
+- Collecting or transmitting information made available to the extension.
+- Inferring approximate location from network information, or accessing location information if the platform and available permissions allow it.
+- Tracking activity through its own network requests or external services.
+- Exploiting vulnerabilities in an extension, an external service, or the underlying platform.
+
+WZRead's file-access safeguards should not be interpreted as a guarantee that extensions cannot download malicious files, misuse accessible resources, or cause other security problems.
+
+Actual protections depend on the implementation, platform permissions, operating system, and the capabilities available to each extension.
+
+Users should install extensions only from sources they trust and should review the permissions and behavior of extensions where possible.
+
+## 7. Reporting Security Issues
+
+Although WZRead does not undertake to investigate or resolve extension-specific complaints, users may contact the WZRead developer to report security issues that may affect the core application or its security boundaries.
+
+**Security contact:** whitzscott@gmail.com
+
+**Discord:** Contact the WZRead developer, whitzscott, through the project's associated Discord channel or server.
+
+When reporting a security issue, please include:
+
+- A description of the suspected vulnerability or security concern.
+- The affected WZRead version and operating system.
+- The relevant extension name and version, if applicable.
+- Reproduction steps or supporting technical details, provided without exposing private information or putting other users at risk.
+
+Reports concerning vulnerabilities in the WZRead core application will be considered within the scope of the project maintainer's ability to investigate and address them.
+
+Reports concerning the independent behavior of a third-party extension should primarily be directed to that extension's developer or the service responsible for the affected behavior.
+
+Contacting the WZRead developer does not guarantee investigation, remediation, or a particular response time.
+
+## 8. Scope of the WZRead Developer's Responsibilities
+
+The WZRead developer's project responsibilities concern the core application, including its user interface, application-level functionality, bug fixes, supported features, maintenance, documentation, and improvements.
+
+The WZRead developer does not assume responsibility for independently developed extensions or external services merely because they can be accessed through WZRead.
+
+Nothing in this policy excludes or limits any duty, remedy, or liability that cannot legally be excluded or limited under applicable law.
+
+## 9. No Affiliation or Endorsement
+
+Unless expressly stated otherwise, WZRead is not affiliated with, endorsed by, or acting as the representative of third-party extension developers, websites, publishers, studios, or content providers.
+
+Making an extension available or allowing an extension to operate within WZRead does not imply that the WZRead developer has audited, approved, or verified the extension's safety, legality, or content.
+
+Third-party names, trademarks, software, and content remain the property of their respective owners.
+
+## 10. User Responsibility
+
+Users are responsible for selecting and using extensions appropriately, complying with applicable laws and service terms, and determining whether an extension is suitable for their needs.
+
+Users should obtain copyrighted content through authorized sources. The fact that content is accessible through an extension does not establish permission to access, download, reproduce, or redistribute it.
+
+Users who believe an extension is unsafe or unlawful should discontinue its use and contact the responsible developer or relevant hosting provider.
+
+## 11. Policy Updates
+
+This policy may be updated as WZRead's features, architecture, and security measures evolve. The latest version will be published in the official repository.
+
+---
+
+**WZRead provides the core application and user interface. Third-party extensions and their external services operate independently, and their developers and providers are the primary points of contact for complaints about their content, conduct, and operation.**

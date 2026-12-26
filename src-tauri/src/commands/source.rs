@@ -1,0 +1,575 @@
+use crate::db::DbConn;
+use crate::db::DbPool;
+use crate::extension::bus::ExtensionBus;
+use crate::extension::provider::TACHIYOMI_PREFIX;
+use crate::extension::ExtensionHandler;
+use crate::services::SourceService;
+use crate::services::SettingsService;
+use crate::suwayomi::index;
+use serde_json::Value;
+use std::sync::Arc;
+use std::time::Instant;
+use tauri::State;
+use tracing::{debug, error, info, trace, warn};
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_sources(pool: State<'_, DbPool>) -> Result<Value, String> {
+    let conn = DbConn::get(&pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+    let sources = SourceService::get_all_sources(&conn).map_err(|e| {
+        error!("Failed to get sources: {}", e);
+        e.to_string()
+    })?;
+    serde_json::to_value(sources).map_err(|e| {
+        error!("Failed to serialize sources: {}", e);
+        e.to_string()
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_active_source(
+    pool: State<'_, DbPool>,
+) -> Result<Option<crate::models::Source>, String> {
+    let conn = DbConn::get(&pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+    let source = SourceService::get_active_source(&conn).map_err(|e| {
+        error!("Failed to get active source: {}", e);
+        e.to_string()
+    })?;
+    Ok(source)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_source(
+    pool: State<'_, DbPool>,
+    bus: State<'_, Arc<ExtensionBus>>,
+    source_name: String,
+    source_link: Option<String>,
+    is_active: bool,
+) -> Result<Value, String> {
+    save_source_with(&pool, &bus, source_name, source_link, is_active).await
+}
+
+pub(crate) async fn save_source_with(
+    pool: &DbPool,
+    bus: &Arc<ExtensionBus>,
+    source_name: String,
+    source_link: Option<String>,
+    is_active: bool,
+) -> Result<Value, String> {
+    info!("Saving source: {} ({:?})", source_name, source_link);
+
+    let final_source_link = match source_link {
+        Some(link) => link,
+        None => {
+            return Err("No source link provided".to_string());
+        }
+    };
+
+    let mut conn = DbConn::get(pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+
+    let source = SourceService::save_source(&conn, &source_name, &final_source_link, is_active)
+        .map_err(|e| {
+            error!("Failed to save source: {}", e);
+            e.to_string()
+        })?;
+
+    info!("Source saved with ID: {}", source.id);
+
+    let sanitized_url = redact_url(&final_source_link);
+    debug!(
+        "Source {}: resolving provider for link {}",
+        source.id, sanitized_url
+    );
+
+    let is_suwayomi = is_suwayomi_index_url(&final_source_link);
+    trace!(
+        "Source {}: is_suwayomi_index_url={} for link {}",
+        source.id,
+        is_suwayomi,
+        sanitized_url
+    );
+
+    if is_suwayomi {
+        info!("Source {}: routing to Suwayomi index", source.id);
+        index::set_index_url(&final_source_link);
+        let _ = SettingsService::set_setting(
+            &conn,
+            crate::commands::events::keiyoushi_event::INDEX_SETTING,
+            &Value::String(final_source_link.clone()),
+        );
+        match index::load().await {
+            Ok(store_index) => {
+                let ext_count = store_index.extensions.len();
+                debug!(
+                    "Source {}: Suwayomi index loaded with {} extensions",
+                    source.id, ext_count
+                );
+                let extensions_list: Vec<crate::models::ExtensionListItem> = store_index
+                    .extensions
+                    .iter()
+                    .map(|ext| crate::models::ExtensionListItem {
+                        name: ext.name.clone(),
+                        id: format!("{}{}", TACHIYOMI_PREFIX, ext.pkg_name),
+                        version: ext.version_name.clone(),
+                        description: ext.content_warning.clone(),
+                        author: String::new(),
+                        cover: if ext.icon.is_empty() {
+                            None
+                        } else {
+                            Some(ext.icon.clone())
+                        },
+                        is_active: false,
+                        is_loaded: false,
+                        download_status: "not_downloaded".to_string(),
+                        source_name: source.source_name.clone(),
+                        source_id: None,
+                        kind: "comic".to_string(),
+                        extension_type: "keiyoushi".to_string(),
+                    })
+                    .collect();
+
+                if let Err(e) =
+                    SourceService::save_loaded_extensions(&mut conn, source.id, &extensions_list)
+                {
+                    warn!(
+                        "Failed to save loaded extensions for source {}: {}",
+                        source.id, e
+                    );
+                } else {
+                    info!("Suwayomi index extensions saved for source: {}", source.id);
+                }
+            }
+            Err(e) => {
+                warn!(
+                    "Source {}: could not parse index as Suwayomi store index ({}). Source saved without extensions.",
+                    source.id, e
+                );
+                debug!("Source {}: full index load error: {:?}", source.id, e);
+            }
+        }
+    } else {
+        let handler = ExtensionHandler::new(final_source_link.clone(), pool.clone(), bus.clone());
+        let start = Instant::now();
+        match handler.get_source_extensions().await {
+            Ok(extensions_result) => {
+                if let Some(extensions) = extensions_result
+                    .get("extensions")
+                    .and_then(|v| v.as_array())
+                {
+                    debug!(
+                        "Source {}: WZRead manifest loaded in {:?} with {} extensions",
+                        source.id,
+                        start.elapsed(),
+                        extensions.len()
+                    );
+                    match serde_json::from_value::<Vec<crate::models::ExtensionListItem>>(
+                        serde_json::to_value(extensions).unwrap_or(serde_json::Value::Null),
+                    ) {
+                        Ok(extensions_list) => {
+                            if let Err(e) = SourceService::save_loaded_extensions(
+                                &mut conn,
+                                source.id,
+                                &extensions_list,
+                            ) {
+                                warn!(
+                                    "Failed to save loaded extensions for source {}: {}",
+                                    source.id, e
+                                );
+                            } else {
+                                info!("Extensions saved successfully for source: {}", source.id);
+                            }
+                        }
+                        Err(e) => {
+                            warn!("Failed to parse extensions for source {}: {}", source.id, e)
+                        }
+                    }
+                }
+            }
+            Err(e) => warn!(
+                "Failed to load extensions from manifest for source {}: {}",
+                source.id, e
+            ),
+        }
+    }
+
+    serde_json::to_value(source).map_err(|e| {
+        error!("Failed to serialize source: {}", e);
+        e.to_string()
+    })
+}
+
+fn redact_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Some((base, _)) = trimmed.split_once('?') {
+        return base.to_string();
+    }
+    if let Some((base, _)) = trimmed.split_once('#') {
+        return base.to_string();
+    }
+    trimmed.to_string()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_active_source(
+    pool: State<'_, DbPool>,
+    source_id: i64,
+    is_active: Option<bool>,
+) -> Result<(), String> {
+    info!(
+        "Setting active source ID: {}, is_active: {:?}",
+        source_id, is_active
+    );
+
+    let conn = DbConn::get(&pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+
+    SourceService::set_active_source(&conn, source_id, is_active.unwrap_or(true)).map_err(|e| {
+        error!("Failed to set active source: {}", e);
+        e.to_string()
+    })?;
+
+    info!("Active source set to ID: {}", source_id);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_source(pool: State<'_, DbPool>, id: i64) -> Result<(), String> {
+    info!("Deleting source ID: {}", id);
+
+    let conn = DbConn::get(&pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+
+    SourceService::delete_source(&conn, id).map_err(|e| {
+        error!("Failed to delete source: {}", e);
+        e.to_string()
+    })?;
+
+    info!("Source ID {} deleted", id);
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub struct GetSourceExtensionsArgs {
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub nsfw: Option<bool>,
+}
+
+#[tauri::command]
+pub async fn get_source_extensions(
+    pool: State<'_, DbPool>,
+    bus: State<'_, Arc<ExtensionBus>>,
+    args: Option<GetSourceExtensionsArgs>,
+) -> Result<Value, String> {
+    let result = get_source_extensions_with(&pool, &bus).await?;
+    let result = apply_source_filters(result, args.as_ref());
+    Ok(serialize_paginated(result, args))
+}
+
+    pub(crate) fn apply_source_filters(
+        result: Value,
+        args: Option<&GetSourceExtensionsArgs>,
+    ) -> Value {
+        let Some(args) = args else {
+            return result;
+        };
+        let search = args
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(|q| q.to_lowercase());
+        let kind = args
+            .kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(|k| {
+                if k == "novel" || k == "anime" {
+                    k.to_string()
+                } else {
+                    "comic".to_string()
+                }
+            });
+        let include_nsfw = args.nsfw.unwrap_or(false);
+
+        let Some(obj) = result.as_object() else {
+            return result;
+        };
+        let Some(extensions) = obj.get("extensions").and_then(|v| v.as_array()) else {
+            return result;
+        };
+
+        let filtered: Vec<Value> = extensions
+            .iter()
+            .filter(|ext| {
+                let is_nsfw = ext
+                    .get("is_nsfw")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if is_nsfw && !include_nsfw {
+                    return false;
+                }
+                if let Some(kind) = &kind {
+                    let ext_kind = ext.get("kind").and_then(|v| v.as_str()).unwrap_or("comic");
+                    let normalized = match ext_kind {
+                        "novel" | "anime" => ext_kind,
+                        _ => "comic",
+                    };
+                    if normalized != kind {
+                        return false;
+                    }
+                }
+                match &search {
+                    None => true,
+                    Some(q) => ["name", "id", "description"]
+                        .iter()
+                        .any(|field| {
+                            ext.get(*field)
+                                .and_then(|v| v.as_str())
+                                .map(|v| v.to_lowercase().contains(q))
+                                .unwrap_or(false)
+                        }),
+                }
+            })
+            .cloned()
+            .collect();
+
+        let mut out = obj.clone();
+        out.insert("total".into(), Value::from(filtered.len() as u32));
+        out.insert("extensions".into(), Value::Array(filtered));
+        rebuild_kind_arrays(&mut out);
+        Value::Object(out)
+    }
+
+pub(crate) fn serialize_paginated_opt(
+    result: Value,
+    page: i64,
+    limit: i64,
+) -> Value {
+    let page = page.max(1);
+    let limit = limit.clamp(1, 200);
+    paginate(result, page as i64, limit as i64)
+}
+
+pub(crate) fn serialize_paginated(
+    result: Value,
+    args: Option<GetSourceExtensionsArgs>,
+) -> Value {
+    let (page, limit) = match args {
+        Some(a) => (
+            a.page.unwrap_or(1).max(1) as i64,
+            a.limit.unwrap_or(50).clamp(1, 200) as i64,
+        ),
+        None => (1, 50),
+    };
+    paginate(result, page, limit)
+}
+
+fn rebuild_kind_arrays(out: &mut serde_json::Map<String, Value>) {
+    let extensions = out
+        .get("extensions")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let kind_of = |v: &Value| -> String {
+        v.get("kind")
+            .and_then(|k| k.as_str())
+            .unwrap_or("comic")
+            .to_string()
+    };
+    out.insert(
+        "anime".into(),
+        Value::Array(
+            extensions
+                .iter()
+                .filter(|e| kind_of(e) == "anime")
+                .cloned()
+                .collect(),
+        ),
+    );
+    out.insert(
+        "novel".into(),
+        Value::Array(
+            extensions
+                .iter()
+                .filter(|e| kind_of(e) == "novel")
+                .cloned()
+                .collect(),
+        ),
+    );
+    out.insert(
+        "comic".into(),
+        Value::Array(
+            extensions
+                .iter()
+                .filter(|e| {
+                    let k = kind_of(e);
+                    k != "anime" && k != "novel"
+                })
+                .cloned()
+                .collect(),
+        ),
+    );
+}
+
+fn paginate(result: Value, page: i64, limit: i64) -> Value {
+    let Some(obj) = result.as_object() else {
+        return result;
+    };
+    let extensions = obj.get("extensions").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let total = extensions.len();
+    let limit_usize = limit as usize;
+    let total_pages = ((total as u32).saturating_add(limit_usize as u32 - 1) / limit_usize as u32).max(1);
+    let start = ((page - 1) as usize) * limit_usize;
+    let end = (start + limit_usize).min(total);
+    let page_items = extensions[start.min(total)..end].to_vec();
+    let mut out = obj.clone();
+    out.insert("extensions".into(), Value::Array(page_items));
+    out.insert("total".into(), Value::from(total as u32));
+    out.insert("page".into(), Value::from(page));
+    out.insert("limit".into(), Value::from(limit));
+    out.insert("total_pages".into(), Value::from(total_pages));
+    rebuild_kind_arrays(&mut out);
+    Value::Object(out)
+}
+
+pub(crate) async fn get_source_extensions_with(
+    pool: &DbPool,
+    bus: &Arc<ExtensionBus>,
+) -> Result<Value, String> {
+    let conn = DbConn::get(pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+
+    let source = SourceService::get_active_source(&conn)
+        .map_err(|e| {
+            error!("Failed to get active source: {}", e);
+            e.to_string()
+        })?
+        .ok_or_else(|| {
+            error!("No active source found");
+            "No active source found".to_string()
+        })?;
+
+    let handler = ExtensionHandler::new(source.source_link, pool.clone(), bus.clone());
+    let mut result = handler.get_source_extensions().await.map_err(|e| {
+        error!("Failed to get source extensions: {}", e);
+        e.to_string()
+    })?;
+
+    // Merge Keiyoushi extensions from all sources (multiple manifests support)
+    if let Ok(store) = crate::suwayomi::index::load().await {
+        // Convert store extensions to the same format used by get_source_extensions()
+        let mut keiyoushi_ext: Vec<crate::models::ExtensionListItem> = store
+            .extensions
+            .iter()
+            .map(|e| crate::models::ExtensionListItem {
+                name: e.name.clone(),
+                id: format!("{}{}", crate::extension::provider::TACHIYOMI_PREFIX, e.pkg_name),
+                version: e.version_name.clone(),
+                description: e.content_warning.clone(),
+                author: String::new(),
+                cover: if e.icon.is_empty() {
+                    None
+                } else {
+                    Some(e.icon.clone())
+                },
+                is_active: false,
+                is_loaded: false,
+                download_status: "not_downloaded".to_string(),
+                source_name: String::new(),
+                source_id: None,
+                kind: "comic".to_string(),
+                extension_type: "keiyoushi".to_string(),
+            })
+            .collect();
+        // Append, avoiding duplicates by id
+        if let Some(obj) = result.as_object_mut() {
+            if let Some(arr) = obj.get_mut("extensions").and_then(|v| v.as_array_mut()) {
+                for ext in keiyoushi_ext.drain(..) {
+                    let ext_id = ext.id.clone();
+                    if !arr.iter().any(|v| v.get("id").and_then(|i| i.as_str()) == Some(&ext_id)) {
+                        arr.push(serde_json::to_value(ext).unwrap_or_default());
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_active_extension(
+    pool: State<'_, DbPool>,
+    extension_id: String,
+    is_active: bool,
+) -> Result<(), String> {
+    info!("Setting extension {} active: {}", extension_id, is_active);
+
+    let mut conn = DbConn::get(&pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+
+    SourceService::set_active_extension(&mut conn, &extension_id, is_active).map_err(|e| {
+        error!("Failed to set active extension: {}", e);
+        e.to_string()
+    })?;
+
+    info!(
+        "Extension {} active status set to: {}",
+        extension_id, is_active
+    );
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn uninstall_extension(
+    pool: State<'_, DbPool>,
+    extension_id: String,
+) -> Result<(), String> {
+    info!("Uninstalling extension: {}", extension_id);
+
+    let mut conn = DbConn::get(&pool).map_err(|e| {
+        error!("Failed to get DB connection: {}", e);
+        e.to_string()
+    })?;
+
+    SourceService::uninstall_extension(&mut conn, &extension_id).map_err(|e| {
+        error!("Failed to uninstall extension: {}", e);
+        e.to_string()
+    })?;
+
+    info!("Extension {} uninstalled", extension_id);
+    Ok(())
+}
+
+pub(crate) fn is_suwayomi_index_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.ends_with("index.json")
+        || lower.contains("/index.json")
+        || lower.contains("keiyoushi")
+        || lower.contains("mihon")
+}

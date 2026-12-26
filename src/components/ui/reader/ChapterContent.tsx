@@ -1,0 +1,321 @@
+import { Box, Typography, Chip, Button } from '@mui/material';
+import { FONT_FAMILIES } from '~/components/theme/overrides';
+import { FONT_SIZE_VALUES } from '~/components/ui/layout/sidebar/ReadingDrawer';
+import type { ProcessedParagraph, NovelReadingSettings, AppFont } from '~/components';
+
+interface ChapterContentProps {
+  isNovelBook: boolean;
+  isAnimeBook: boolean;
+  isPagedMode: boolean;
+  readingMode: string;
+  novelChapter: any;
+  novelParagraphs: ProcessedParagraph[];
+  novelSettings: NovelReadingSettings;
+  font: AppFont;
+  images: string[];
+  currentPage: number;
+  videoSource: string | null;
+  setVideoSource: (url: string) => void;
+  autoPlay: boolean;
+  setAutoPlay: (next: boolean) => void;
+  autoNext: boolean;
+  setAutoNext: (next: boolean) => void;
+  streams: Array<{ url: string; label: string; type: string }>;
+  comicData: any;
+  chapterNumber: string;
+  handleNextChapter: () => void;
+  handlePrevChapter: () => void;
+  currentChapterNum: number;
+  minChapterNum: number;
+  episodeList: Array<{ number: number; slug: string; title: string }>;
+  navigate: (path: string) => void;
+  extensionId: string;
+  id: string;
+  onPrevPage: () => void;
+  onNextPage: () => void;
+}
+
+export function ChapterContent({
+  isNovelBook,
+  isAnimeBook,
+  isPagedMode,
+  readingMode,
+  novelChapter,
+  novelParagraphs,
+  novelSettings,
+  font,
+  images,
+  currentPage,
+  videoSource,
+  setVideoSource,
+  autoPlay,
+  setAutoPlay,
+  autoNext,
+  setAutoNext,
+  streams,
+  comicData,
+  chapterNumber,
+  handleNextChapter,
+  handlePrevChapter,
+  currentChapterNum,
+  minChapterNum,
+  episodeList,
+  navigate,
+  extensionId,
+  id,
+  onPrevPage,
+  onNextPage,
+}: ChapterContentProps) {
+  if (isNovelBook) {
+    return (
+      <>
+        <Box sx={{ textAlign: 'center', pt: 3, pb: 4 }}>
+          <Typography
+            variant="h5"
+            sx={{ color: 'text.primary', fontWeight: 'bold' }}
+          >
+            {novelChapter?.title || `Chapter ${chapterNumber}`}
+          </Typography>
+          {comicData?.title && (
+            <Typography
+              variant="subtitle1"
+              sx={{ color: 'text.secondary', mt: 1 }}
+            >
+              {comicData.title}
+            </Typography>
+          )}
+        </Box>
+        {novelParagraphs.map((para: ProcessedParagraph, index: number) => (
+          <Box
+            id={`page-${index}`}
+            key={index}
+            data-page-index={index}
+            sx={{
+              width: '100%',
+              my: novelSettings.paragraphSpacing,
+              opacity: 1,
+              transition: 'opacity 0.2s ease',
+            }}
+          >
+            <Typography
+              variant="body1"
+              paragraph
+              sx={{
+                color: 'text.primary',
+                fontFamily: FONT_FAMILIES[font],
+                fontSize: FONT_SIZE_VALUES[novelSettings.fontSize],
+                lineHeight: novelSettings.lineHeight,
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {para.text}
+            </Typography>
+          </Box>
+        ))}
+      </>
+    );
+  }
+
+  if (isAnimeBook) {
+    return (
+      <Box sx={{ textAlign: 'center', pt: 3, pb: 4 }}>
+        <Typography
+          variant="h5"
+          sx={{ color: 'text.primary', fontWeight: 'bold' }}
+        >
+          {comicData?.title
+            ? `${comicData.title} — Episode ${chapterNumber}`
+            : `Episode ${chapterNumber}`}
+        </Typography>
+        <Box sx={{ mb: 2 }}>
+          {videoSource && /\.mp4($|\?)/i.test(videoSource) ? (
+            <video
+              key={videoSource}
+              id="anime-video-player"
+              src={videoSource}
+              autoPlay={autoPlay}
+              controls
+              playsInline
+              style={{
+                width: '100%',
+                height: 'auto',
+                display: 'block',
+                margin: '0 auto',
+                maxWidth: '900px',
+              }}
+            />
+          ) : videoSource ? (
+            <iframe
+              key={videoSource}
+              id="anime-video-player"
+              src={videoSource}
+              width="100%"
+              height="480"
+              frameBorder={0}
+              allowFullScreen
+              allow="autoplay; fullscreen"
+              title="Episode player"
+              style={{
+                borderRadius: 0,
+                margin: '0 auto',
+                maxWidth: '900px',
+                display: 'block',
+              }}
+            />
+          ) : null}
+        </Box>
+        <Box sx={{ mb: 2 }}>
+          {streams.map((stream) => {
+            const isActiveStream = videoSource === stream.url;
+            return (
+              <Box
+                key={`${stream.type}-${stream.url}`}
+                component="span"
+                sx={{ display: 'inline-flex', gap: 0.5, mr: 1, mb: 1 }}
+              >
+                <Chip
+                  label={stream.label}
+                  onClick={() => setVideoSource(stream.url)}
+                  color={isActiveStream ? 'primary' : 'default'}
+                  variant={isActiveStream ? 'filled' : 'outlined'}
+                />
+                <Chip
+                  label={stream.type.toUpperCase()}
+                  onClick={() => setVideoSource(stream.url)}
+                  color={isActiveStream ? 'primary' : 'default'}
+                  variant={isActiveStream ? 'filled' : 'outlined'}
+                />
+              </Box>
+            );
+          })}
+          <Chip
+            label="Auto Play"
+            onClick={() => setAutoPlay(!autoPlay)}
+            color={autoPlay ? 'primary' : 'default'}
+            variant={autoPlay ? 'filled' : 'outlined'}
+            sx={{ mr: 1, mb: 1 }}
+          />
+          <Chip
+            label="Auto Next"
+            onClick={() => setAutoNext(!autoNext)}
+            color={autoNext ? 'primary' : 'default'}
+            variant={autoNext ? 'filled' : 'outlined'}
+            sx={{ mr: 1, mb: 1 }}
+          />
+        </Box>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, mt: 3, mb: 2 }}>
+          <Button
+            variant="outlined"
+            disabled={currentChapterNum - 1 < minChapterNum}
+            onClick={handlePrevChapter}
+          >
+            Previous Episode
+          </Button>
+          <Button variant="contained" onClick={handleNextChapter}>
+            Next Episode
+          </Button>
+        </Box>
+        {episodeList.length > 0 && (
+          <Box sx={{ mt: 2, textAlign: 'left' }}>
+            <Typography
+              variant="subtitle1"
+              sx={{ color: 'text.primary', fontWeight: 'bold', mb: 1 }}
+            >
+              Episodes
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+              {episodeList.map((ep) => (
+                <Button
+                  key={`${ep.number}-${ep.slug}`}
+                  variant={ep.number === currentChapterNum ? 'contained' : 'outlined'}
+                  onClick={() =>
+                    navigate(`/chapter/${extensionId}/${id}/${ep.slug || ep.number}`)
+                  }
+                  sx={{ justifyContent: 'flex-start', textTransform: 'none' }}
+                >
+                  {ep.title || `Episode ${ep.number}`}
+                </Button>
+              ))}
+            </Box>
+          </Box>
+        )}
+      </Box>
+    );
+  }
+
+  return (
+    <>
+      {images.map((image: string, index: number) => (
+        <Box
+          id={`page-${index}`}
+          key={index}
+          data-page-index={index}
+          sx={{
+            position: 'relative',
+            width: '100%',
+            display: 'flex',
+            justifyContent: 'center',
+            minHeight: '100px',
+            ...(isPagedMode && {
+              display: index === currentPage ? 'flex' : 'none',
+            }),
+            ...(readingMode === 'paged-rtl' && {
+              direction: 'rtl',
+            }),
+          }}
+        >
+          <img
+            src={image}
+            referrerPolicy="no-referrer"
+            alt={`Page ${index + 1}`}
+            loading="lazy"
+            style={{
+              width: '100%',
+              height: 'auto',
+              display: 'block',
+              borderRadius: 0,
+            }}
+            onError={(e) => {
+              const target = e.target as HTMLImageElement;
+              target.style.display = 'none';
+            }}
+          />
+          {isPagedMode && (
+            <>
+              <Box
+                onClick={() => {
+                  if (readingMode === 'paged-rtl') onNextPage();
+                  else onPrevPage();
+                }}
+                sx={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: '18%',
+                  zIndex: 3,
+                  cursor: 'pointer',
+                }}
+              />
+              <Box
+                onClick={() => {
+                  if (readingMode === 'paged-rtl') onPrevPage();
+                  else onNextPage();
+                }}
+                sx={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: '18%',
+                  zIndex: 3,
+                  cursor: 'pointer',
+                }}
+              />
+            </>
+          )}
+        </Box>
+      ))}
+    </>
+  );
+}

@@ -1,0 +1,9 @@
+[plugin]
+name = "keiyoushi"
+version = "0.1.0"
+
+[plugin.capabilities]
+name = "keiyoushi"
+
+[plugin.capabilities.android]
+name = "keiyoushi"

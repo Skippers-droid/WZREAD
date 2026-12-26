@@ -1,0 +1,7 @@
+-keep class eu.kanade.tachiyomi.** { *; }
+-keepnames class eu.kanade.tachiyomi.** { *; }
+-keep class * implements eu.kanade.tachiyomi.source.Source { *; }
+-keepnames class * implements eu.kanade.tachiyomi.source.Source { *; }
+-keep class com.whitzscott.wzread.keiyoushi.** { *; }
+-keepnames class com.whitzscott.wzread.keiyoushi.** { *; }
+-dontwarn eu.kanade.tachiyomi.**

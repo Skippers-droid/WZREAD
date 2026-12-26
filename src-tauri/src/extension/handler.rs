@@ -1,0 +1,346 @@
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+use crate::db::DbPool;
+use crate::extension::bus::ExtensionBus;
+use crate::extension::helpers::{
+    ensure_extension_script, extension_script_exists, remove_stale_extension_scripts,
+};
+use crate::extension::http_proxy::register_extension_sites;
+use crate::extension::loader::{
+    fetch_manifest, find_extension_in_manifest, manifest_extension_id,
+    sanitize_dir_name,
+};
+use crate::extension::worker::{DownloadWorker, WorkerManager};
+use crate::models::{default_extension_kind, manifest_extension_type, manifest_kind};
+use crate::models::*;
+use crate::services::{SettingsService, SourceService};
+
+#[derive(Clone)]
+pub struct ExtensionHandler {
+    pub source_path: String,
+    pub extensions: Arc<Mutex<HashMap<String, ExtensionInfo>>>,
+    pub extension_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
+    pub active_extension_ids: Arc<Mutex<Vec<String>>>,
+    pub loaded: Arc<Mutex<bool>>,
+    pub pool: DbPool,
+    pub extensions_dir: PathBuf,
+    pub worker_manager: WorkerManager,
+    pub bus: Arc<ExtensionBus>,
+}
+
+impl ExtensionHandler {
+    pub fn new(source_path: String, pool: DbPool, bus: Arc<ExtensionBus>) -> Self {
+        let extensions_dir = crate::paths::extensions_dir().unwrap_or_else(PathBuf::new);
+
+        Self {
+            source_path,
+            extensions: Arc::new(Mutex::new(HashMap::new())),
+            extension_paths: Arc::new(Mutex::new(HashMap::new())),
+            active_extension_ids: Arc::new(Mutex::new(Vec::new())),
+            loaded: Arc::new(Mutex::new(false)),
+            pool,
+            extensions_dir,
+            worker_manager: WorkerManager::new(),
+            bus,
+        }
+    }
+
+    pub fn with_worker_manager(mut self, worker_manager: WorkerManager) -> Self {
+        self.worker_manager = worker_manager;
+        self
+    }
+
+    pub fn bus(&self) -> Arc<ExtensionBus> {
+        Arc::clone(&self.bus)
+    }
+
+    pub async fn get_worker_status(&self, worker_id: &str) -> Option<DownloadWorker> {
+        self.worker_manager.get_worker(worker_id).await
+    }
+
+    pub async fn create_download_worker(&self, extension_id: &str) -> String {
+        self.worker_manager.create_worker(extension_id).await
+    }
+
+    pub async fn update_worker_status(&self, worker_id: &str, status: &str, message: &str) {
+        self.worker_manager
+            .update_worker(worker_id, status, message)
+            .await
+    }
+
+    pub async fn complete_worker(&self, worker_id: &str, error: Option<String>) {
+        self.worker_manager.complete_worker(worker_id, error).await
+    }
+
+    pub async fn emit_warning(&self, worker_id: &str, warning: String) {
+        self.worker_manager.emit_warning(worker_id, warning).await
+    }
+
+    pub async fn load_extensions(&self) -> Result<()> {
+        let mut loaded = self.loaded.lock().await;
+        if *loaded {
+            return Ok(());
+        }
+
+        let conn = crate::db::DbConn::get(&self.pool)?;
+        let active_extensions = SourceService::get_active_extensions(&conn)?;
+
+        let mut active_ids = Vec::new();
+        for ext in &active_extensions {
+            if let Some(ref id) = ext.extension_id {
+                active_ids.push(id.clone());
+            }
+        }
+
+        let mut manifests = Vec::new();
+        if let Ok(sources) = SourceService::get_all_sources(&conn) {
+            for source in sources.iter().filter(|s| s.is_active) {
+                match fetch_manifest(&source.source_link).await {
+                    Ok(manifest) => manifests.push(manifest),
+                    Err(e) => {
+                        warn!(
+                            "Failed to fetch manifest from {} while loading extensions: {}",
+                            source.source_link, e
+                        );
+                    }
+                }
+            }
+        }
+
+        let mut extensions_map = self.extensions.lock().await;
+        let mut paths_map = self.extension_paths.lock().await;
+
+        if !self.extensions_dir.exists() {
+            std::fs::create_dir_all(&self.extensions_dir)?;
+        }
+
+        for active_ext in &active_extensions {
+            let Some(ext_id) = active_ext.extension_id.as_ref() else {
+                continue;
+            };
+
+            let safe_ext_id = sanitize_dir_name(ext_id);
+
+            let ext_info = manifests
+                .iter()
+                .find_map(|m| find_extension_in_manifest(m, ext_id));
+
+            let installed_version = active_ext.version.clone().filter(|v| !v.trim().is_empty());
+            let manifest_info = ext_info;
+            let manifest_version = manifest_info.map(|e| e.version.clone());
+
+            let ext_sites: Vec<String> = ext_info
+                .as_ref()
+                .and_then(|e| e.sites.clone())
+                .or_else(|| {
+                    ext_info
+                        .as_ref()
+                        .and_then(|e| e.site.clone().map(|s| vec![s]))
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string())
+                .collect();
+            if ext_sites.is_empty() {
+                warn!(
+                    "Extension '{}' has no `site` configured; loading it without an origin allow-list",
+                    ext_id
+                );
+            }
+            let ext_site = ext_sites.first().cloned();
+
+            let info = ExtensionInfo {
+                name: ext_info
+                    .map(|e| e.name.clone())
+                    .unwrap_or_else(|| active_ext.extension_name.clone()),
+                version: installed_version
+                    .clone()
+                    .or_else(|| manifest_version.clone())
+                    .unwrap_or_else(|| "1.0.0".to_string()),
+                description: ext_info
+                    .and_then(|e| e.description.clone())
+                    .unwrap_or_default(),
+                author: ext_info.and_then(|e| e.author.clone()).unwrap_or_default(),
+                kind: ext_info
+                    .map(manifest_kind)
+                    .unwrap_or_else(default_extension_kind),
+                site: ext_site.clone(),
+                sites: Some(ext_sites.clone()),
+            };
+
+            extensions_map.insert(ext_id.clone(), info);
+
+            register_extension_sites(ext_id, &ext_sites);
+
+            if crate::extension::provider::is_tachiyomi(ext_id) {
+                paths_map.insert(ext_id.clone(), PathBuf::new());
+                info!("Extension ready: {}", ext_id);
+                continue;
+            }
+
+            let ext_dir = self.extensions_dir.join(&safe_ext_id);
+            if !ext_dir.exists() {
+                std::fs::create_dir_all(&ext_dir)?;
+            }
+
+            let needs_refresh = !extension_script_exists(&ext_dir, &safe_ext_id)
+                        || manifest_version.is_some() && installed_version != manifest_version;
+                    if needs_refresh {
+                        match ensure_extension_script(
+                            &self.source_path,
+                            &safe_ext_id,
+                            &self.extensions_dir,
+                            manifest_info.and_then(|e| e.script_path.as_deref()),
+                            true,
+                            manifest_info.and_then(|e| e.kind.as_deref()),
+                            manifest_info.and_then(|e| e.sha256.as_deref()),
+                            manifest_info.and_then(|e| e.jar_url.as_deref()),
+                        )
+                        .await
+                        {
+                            Ok(script_path) => {
+                                remove_stale_extension_scripts(&ext_dir, &script_path);
+                                if let (Some(manifest_ext), Some(version)) =
+                                    (manifest_info, &manifest_version)
+                                {
+                                    if let Err(e) = SourceService::update_extension_metadata(
+                                        &conn,
+                                        active_ext.source_id,
+                                        ext_id,
+                                        &manifest_ext.name,
+                                        manifest_ext.description.as_deref().unwrap_or_default(),
+                                        version,
+                                    ) {
+                                        warn!(
+                                            "Failed to persist updated metadata for extension {}: {}",
+                                            ext_id, e
+                                        );
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                warn!(
+                                    "Failed to download script for extension {} while loading: {}",
+                                    ext_id, e
+                                );
+                            }
+                        }
+                    }
+
+            paths_map.insert(ext_id.clone(), ext_dir);
+            info!("Extension ready: {}", ext_id);
+        }
+
+        let mut active_ids_store = self.active_extension_ids.lock().await;
+        *active_ids_store = active_ids;
+
+        *loaded = true;
+        Ok(())
+    }
+
+    pub async fn get_source_extensions(&self) -> Result<Value> {
+        let conn = crate::db::DbConn::get(&self.pool)?;
+        let sources = SourceService::get_all_sources(&conn)?;
+
+        let mut all_extensions: Vec<ExtensionListItem> = Vec::new();
+        let mut nsfw_flags: Vec<bool> = Vec::new();
+        let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+        for source in &sources {
+            if !source.is_active {
+                continue;
+            }
+
+            match fetch_manifest(&source.source_link).await {
+                Ok(manifest) => {
+                    for ext in &manifest.extensions {
+                        let id = manifest_extension_id(ext);
+                        if !seen_ids.insert(id.clone()) {
+                            continue;
+                        }
+                        let is_nsfw = ext
+                            .content_warning
+                            .as_deref()
+                            .map(|w| w.to_uppercase().contains("NSFW"))
+                            .unwrap_or(false)
+                            || ext
+                                .description
+                                .as_deref()
+                                .map(|d| d.to_uppercase().contains("NSFW"))
+                                .unwrap_or(false);
+                        nsfw_flags.push(is_nsfw);
+                        all_extensions.push(ExtensionListItem {
+                            name: ext.name.clone(),
+                            id: id.clone(),
+                            version: ext.version.clone(),
+                            description: ext.description.clone().unwrap_or_default(),
+                            author: ext.author.clone().unwrap_or_default(),
+                            cover: ext.cover.clone().or_else(|| ext.icon.clone()),
+                            is_active: false,
+                            is_loaded: false,
+                            download_status: "not_downloaded".to_string(),
+                            source_name: source.source_name.clone(),
+                            source_id: Some(source.id),
+                            kind: manifest_kind(ext),
+                            extension_type: manifest_extension_type(ext),
+                        });
+                    }
+                }
+                Err(e) => {
+                    warn!(
+                        "Failed to fetch manifest from {}: {}",
+                        source.source_link, e
+                    );
+                }
+            }
+        }
+
+        let extensions_json: Vec<Value> = all_extensions
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("is_nsfw".to_string(), Value::Bool(nsfw_flags[i]));
+                }
+                v
+            })
+            .collect();
+
+        let kind_of = |v: &Value| -> String {
+            v.get("kind")
+                .and_then(|k| k.as_str())
+                .unwrap_or("comic")
+                .to_string()
+        };
+
+        Ok(json!({
+            "success": true,
+            "extensions": extensions_json,
+            "anime": extensions_json.iter().filter(|e| kind_of(e) == "anime").cloned().collect::<Vec<_>>(),
+            "comic": extensions_json.iter().filter(|e| kind_of(e) != "anime" && kind_of(e) != "novel").cloned().collect::<Vec<_>>(),
+            "novel": extensions_json.iter().filter(|e| kind_of(e) == "novel").cloned().collect::<Vec<_>>(),
+        }))
+    }
+
+    pub(crate) async fn execute_extension_rpc(
+        &self,
+        extension_id: &str,
+        function: &str,
+        params: Vec<Value>,
+    ) -> Result<Value> {
+        self.bus.execute(extension_id, function, params).await
+    }
+
+    pub(crate) async fn get_user_agent(&self) -> Result<String> {
+        let conn = crate::db::DbConn::get(&self.pool)?;
+        SettingsService::get_user_agent(&conn)
+    }
+}
