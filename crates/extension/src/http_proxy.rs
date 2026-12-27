@@ -558,7 +558,7 @@ async fn send(
         request = request.body(body.clone());
     }
 
-    let response = request.send().await.map_err(|e| FetchError::Other {
+    let mut response = request.send().await.map_err(|e| FetchError::Other {
         message: format!("Request to {url} failed: {e}"),
     })?;
 

@@ -3,6 +3,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::commands::events::{req_bool, req_i64, req_opt_str, req_str};
+use wzread_extension::models::normalize_extension_kind;
+use crate::extension::loader::{fetch_manifest, find_extension_in_manifest};
 use crate::commands::source::{get_source_extensions_with, save_source_with};
 use crate::commands::events::req_i64_opt;
 use crate::db::{DbConn, DbPool};
@@ -141,34 +143,73 @@ pub(crate) async fn dispatch(
                 }
             }
 
-            let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-            let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
             let normalized_target = extension_id.trim_start_matches("tachiyomi:").to_lowercase();
 
-            for source in &sources {
-                let stored = SourceService::get_loaded_extensions(&conn, source.id)
-                    .unwrap_or_default();
-                if let Some(ext) = stored.iter().find(|e| {
-                    let id = e.extension_id.as_deref().unwrap_or("");
-                    let normalized_id = id.trim_start_matches("tachiyomi:").to_lowercase();
-                    normalized_id == normalized_target
-                }) {
-                    return Ok(json!({
-                        "id": ext.extension_id,
-                        "name": ext.extension_name,
-                        "version": ext.version,
-                        "description": ext.extension_description,
-                        "author": "",
-                        "cover": cover,
-                        "kind": "comic",
-                        "is_active": ext.is_active,
-                        "download_status": ext.download_status,
-                        "source_id": source.id,
-                        "source_name": source.source_name,
-                        "source_link": source.source_link,
-                        "extension_type": if ext.extension_id.as_deref().unwrap_or("").starts_with("tachiyomi:") { "keiyoushi" } else { "wzextension" },
-                    }));
+            let stored = {
+                let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+                let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
+                sources
+                    .iter()
+                    .find_map(|source| {
+                        let loaded = SourceService::get_loaded_extensions(&conn, source.id)
+                            .unwrap_or_default();
+                        loaded
+                            .into_iter()
+                            .find(|e| {
+                                let id = e.extension_id.as_deref().unwrap_or("");
+                                id.trim_start_matches("tachiyomi:").to_lowercase()
+                                    == normalized_target
+                            })
+                            .map(|ext| (ext, source.clone()))
+                    })
+            };
+
+            if let Some((ext, source)) = stored {
+                let mut author = String::new();
+                let mut effective_cover = cover.clone();
+                let mut description = ext.extension_description.clone().unwrap_or_default();
+                let mut kind = "comic".to_string();
+
+                if pkg.is_none() {
+                    if let Ok(manifest) = fetch_manifest(&source.source_link).await {
+                        if let Some(entry) = find_extension_in_manifest(
+                            &manifest,
+                            ext.extension_id.as_deref().unwrap_or(""),
+                        )
+                        .or_else(|| {
+                            find_extension_in_manifest(&manifest, &ext.extension_name)
+                        }) {
+                            if description.is_empty() {
+                                description = entry.description.clone().unwrap_or_default();
+                            }
+                            author = entry.author.clone().unwrap_or_default();
+                            if effective_cover.is_empty() {
+                                effective_cover = entry
+                                    .cover
+                                    .clone()
+                                    .or_else(|| entry.icon.clone())
+                                    .unwrap_or_default();
+                            }
+                            kind = normalize_extension_kind(entry.kind.as_deref());
+                        }
+                    }
                 }
+
+                return Ok(json!({
+                    "id": ext.extension_id,
+                    "name": ext.extension_name,
+                    "version": ext.version,
+                    "description": description,
+                    "author": author,
+                    "cover": effective_cover,
+                    "kind": kind,
+                    "is_active": ext.is_active,
+                    "download_status": ext.download_status,
+                    "source_id": source.id,
+                    "source_name": source.source_name,
+                    "source_link": source.source_link,
+                    "extension_type": if ext.extension_id.as_deref().unwrap_or("").starts_with("tachiyomi:") { "keiyoushi" } else { "wzextension" },
+                }));
             }
 
             Err(format!("Extension not found: {extension_id}"))

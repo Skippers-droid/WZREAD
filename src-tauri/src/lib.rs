@@ -97,6 +97,38 @@ fn start_sync_bus(_pool: db::DbPool) {
     });
 }
 
+fn show_startup_error(app: &tauri::App, message: &str) {
+    tracing::error!("Startup failed: {}", message);
+    eprintln!("WZRead startup failed: {}", message);
+
+    let detail = serde_json::to_string(message)
+        .unwrap_or_else(|_| "\"Unknown startup error\"".to_string());
+
+    let builder = WebviewWindowBuilder::new(
+        app,
+        "main",
+        tauri::WebviewUrl::App("startup-error.html".into()),
+    )
+    .title("WZRead startup error")
+    .inner_size(800.0, 600.0)
+    .initialization_script(&format!(
+        "window.__WZREAD_STARTUP_ERROR__ = {};",
+        detail
+    ))
+    .initialization_script(
+        "window.addEventListener('DOMContentLoaded', function () { if (window.renderStartupError) { window.renderStartupError(); } });",
+    );
+
+    match builder.build() {
+        Ok(window) => {
+            let _ = window.eval("if (window.renderStartupError) { window.renderStartupError(); }");
+        }
+        Err(err) => {
+            tracing::error!("Failed to show startup error page: {}", err);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -169,6 +201,7 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             set_auto_update_enabled_cmd,
         ])
         .setup(move |app| {
+            let setup_result: Result<(), String> = (|| {
             #[cfg(not(target_os = "android"))]
             {
                 if let Some(dir) = paths::ensure_default_data_dir() {
@@ -177,7 +210,17 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             }
             #[cfg(target_os = "android")]
             {
-                paths::set_app_data_dir(app.path().app_local_data_dir()?);
+                let app_data_dir = app
+                    .path()
+                    .app_local_data_dir()
+                    .map_err(|e| format!("app data directory unavailable: {e}"))?;
+                std::fs::create_dir_all(&app_data_dir).map_err(|e| {
+                    format!(
+                        "cannot create app data directory {}: {e}",
+                        app_data_dir.display()
+                    )
+                })?;
+                paths::set_app_data_dir(app_data_dir.clone());
                 tracing::info!("App data directory: {:?}", paths::app_data_dir());
 
                 init_logging(paths::log_dir());
@@ -186,7 +229,6 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             let app_handle = app.handle().clone();
             set_app_handle(app_handle.clone());
 
-            
             let bridge = Arc::new(WebviewBridge::new(app_handle.clone()));
             bridge.start_listener();
             crate::extension::webview_bridge::set_webview_bridge(bridge);
@@ -194,9 +236,7 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             let pool = match db::init_pool() {
                 Ok(pool) => pool,
                 Err(e) => {
-                    eprintln!("Failed to initialize database: {:#}", e);
-                    tracing::error!("Failed to initialize database: {:#}", e);
-                    std::process::exit(1);
+                    return Err(format!("Failed to initialize database: {:#}", e));
                 }
             };
             if let Ok(conn) = db::DbConn::get(&pool) {
@@ -206,8 +246,17 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
             let main_config = &app.config().app.windows[0];
 
-            let data_dir = app.path().app_local_data_dir()?.join("webview");
-            std::fs::create_dir_all(&data_dir)?;
+            let local_data_dir = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("app data directory unavailable: {e}"))?;
+            let data_dir = local_data_dir.join("webview");
+            std::fs::create_dir_all(&data_dir).map_err(|e| {
+                format!(
+                    "cannot create webview data directory {}: {e}",
+                    data_dir.display()
+                )
+            })?;
 
             let mut window = None;
             let mut last_error = None;
@@ -250,18 +299,8 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
                     "WZRead could not start because another application is currently using WebView2 (for example Windows Search).\n\nDetails: {}\n\nClose the other application and start WZRead again.",
                     detail
                 );
-                eprintln!("{}", message);
-                #[cfg(not(target_os = "android"))]
-                {
-                    rfd::MessageDialog::new()
-                        .set_title("WZRead")
-                        .set_description(&message)
-                        .set_level(rfd::MessageLevel::Error)
-                        .show();
-                }
-                std::process::exit(1);
+                return Err(message);
             }
-
 
             #[cfg(debug_assertions)]
             if let Some(window) = &window {
@@ -279,6 +318,11 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
                 crate::suwayomi::start();
             }
 
+            Ok(())
+            })();
+            if let Err(message) = setup_result {
+                show_startup_error(app, &message);
+            }
             Ok(())
         })
         .build(generate_context!())
