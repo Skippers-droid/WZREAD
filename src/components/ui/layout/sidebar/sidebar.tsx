@@ -54,11 +54,11 @@ export function Sidebar() {
           sx={{
             justifyContent: 'center',
             alignItems: 'center',
-            flexDirection: 'column',
+            flexDirection: 'row',
+            flex: 1,
             px: 1,
-            py: 0.5,
-            borderRadius: 1,
-            minWidth: 56,
+            py: 1.5,
+            borderRadius: 2,
             '&:hover': {
               bgcolor: theme.palette.action.hover,
             },
@@ -69,55 +69,35 @@ export function Sidebar() {
               minWidth: 0,
               justifyContent: 'center',
               color: theme.palette.text.secondary,
-              fontSize: '1.5rem',
+              fontSize: '1.6rem',
             }}
           >
             <HomeIcon />
           </ListItemIcon>
-          <Box
-            component="span"
-            sx={{
-              fontSize: '0.6rem',
-              color: theme.palette.text.secondary,
-              mt: 0.25,
-            }}
-          >
-            Home
-          </Box>
         </ListItemButton>
 
         <ListItemButton
           component={Link}
           to="/browse"
           sx={{
-            justifyContent: 'space-between',
+            justifyContent: 'center',
             alignItems: 'center',
             flexDirection: 'row',
+            flex: 1,
             px: 1,
-            py: 0.5,
-            borderRadius: 1,
-            minWidth: 56,
+            py: 1.5,
+            borderRadius: 2,
             '&:hover': {
               bgcolor: theme.palette.action.hover,
             },
           }}
         >
-          <Box
-            component="span"
-            sx={{
-              fontSize: '0.6rem',
-              color: theme.palette.text.secondary,
-            }}
-          >
-            Browse
-          </Box>
           <ListItemIcon
             sx={{
               minWidth: 0,
               justifyContent: 'center',
               color: theme.palette.text.secondary,
-              fontSize: '1.5rem',
-              ml: 1,
+              fontSize: '1.6rem',
             }}
           >
             <SearchIcon />
@@ -130,11 +110,11 @@ export function Sidebar() {
           sx={{
             justifyContent: 'center',
             alignItems: 'center',
-            flexDirection: 'column',
+            flexDirection: 'row',
+            flex: 1,
             px: 1,
-            py: 0.5,
-            borderRadius: 1,
-            minWidth: 56,
+            py: 1.5,
+            borderRadius: 2,
             '&:hover': {
               bgcolor: theme.palette.action.hover,
             },
@@ -145,21 +125,11 @@ export function Sidebar() {
               minWidth: 0,
               justifyContent: 'center',
               color: theme.palette.text.secondary,
-              fontSize: '1.5rem',
+              fontSize: '1.6rem',
             }}
           >
             <SettingsIcon />
           </ListItemIcon>
-          <Box
-            component="span"
-            sx={{
-              fontSize: '0.6rem',
-              color: theme.palette.text.secondary,
-              mt: 0.25,
-            }}
-          >
-            Settings
-          </Box>
         </ListItemButton>
       </Box>
     )

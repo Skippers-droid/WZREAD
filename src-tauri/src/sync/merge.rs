@@ -1,5 +1,5 @@
-use crate::hlc;
-use crate::{ChangeOp, ChangeRecord, DeletionTombstone};
+use super::hlc;
+use super::{ChangeOp, ChangeRecord, DeletionTombstone};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -178,7 +178,7 @@ impl SyncState {
 pub fn merge_changes(
     local: &mut Vec<ChangeRecord>,
     remote: &[ChangeRecord],
-) -> crate::merge::MergeResult {
+) -> MergeResult {
     let mut applied = 0usize;
     let mut skipped = 0usize;
     let mut by_key: HashMap<(String, String), ChangeRecord> = HashMap::new();

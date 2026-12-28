@@ -48,7 +48,6 @@ export async function setCachedComics(data: { tags: string[]; groups: Record<str
       req.onerror = () => reject(req.error);
     });
   } catch {
-    // silently ignore cache write failures
   }
 }
 
@@ -63,6 +62,5 @@ export async function clearCachedComics(): Promise<void> {
       req.onerror = () => reject(req.error);
     });
   } catch {
-    // silently ignore cache clear failures
   }
 }

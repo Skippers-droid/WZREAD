@@ -26,13 +26,14 @@ export function AdvanceForm() {
   const [hideLatest, setHideLatest] = useState(false);
   const [hideTrendings, setHideTrendings] = useState(false);
   const [suwayomiRunning, setSuwayomiRunning] = useState(false);
-  const [suwayomiAlert, setSuwayomiAlert] = useState<{ open: boolean; message: string }>({
-    open: false,
-    message: '',
-  });
+  const [suwayomiEnabled, setSuwayomiEnabled] = useState(true);
   const [rawImageStreamSize, setRawImageStreamSize] = useState(10);
   const [newRawImageSize, setNewRawImageSize] = useState('');
   const [allowUncheckedSites, setAllowUncheckedSites] = useState(false);
+  const [devMode, setDevMode] = useState(false);
+  const [isAndroid, setIsAndroid] = useState(false);
+  const [activeExts, setActiveExts] = useState<string[]>([]);
+  const [screenSize, setScreenSize] = useState({ w: 0, h: 0, dpr: 1 });
   const [loading, setLoading] = useState(true);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
@@ -66,12 +67,46 @@ export function AdvanceForm() {
 
       const uncheckedVal = settings?.allow_unchecked_extension_sites;
       setAllowUncheckedSites(uncheckedVal === true || uncheckedVal === 'true' || uncheckedVal === 1);
+
+      const devVal = settings?.developer_mode;
+      setDevMode(devVal === true || devVal === 'true' || devVal === 1);
+
+      const suwayomiVal = settings?.suwayomi_enabled;
+      setSuwayomiEnabled(suwayomiVal == null ? true : suwayomiVal === true || suwayomiVal === 'true' || suwayomiVal === 1);
+
+      const exts = (settings as any)?.active_extensions;
+      if (Array.isArray(exts)) setActiveExts(exts.map((e: any) => String(e?.id ?? e)));
     } catch (error) {
       console.error('Failed to load settings:', error);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    const check = async () => {
+      try {
+        const name = await invoke<string>('platform');
+        if (active) setIsAndroid(name === 'android');
+      } catch {
+        if (active) setIsAndroid(false);
+      }
+    };
+    void check();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!devMode) return;
+    const update = () =>
+      setScreenSize({ w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 });
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [devMode]);
 
   useEffect(() => {
     let active = true;
@@ -125,29 +160,22 @@ export function AdvanceForm() {
     }
   };
 
-  const saveSuwayomiEnabled = async () => {
+  const saveSuwayomiEnabled = async (checked: boolean) => {
     try {
-      await invoke('start_suwayomi');
-      const status: any = await invoke('suwayomi_status_ipc');
-      if (status?.running) {
-        setSuwayomiRunning(true);
-        setSuwayomiAlert({
-          open: true,
-          message: 'Suwayomi Sidecar is enabled',
-        });
-      } else {
-        setSuwayomiRunning(false);
-        setSnackbar({
-          open: true,
-          message: 'Suwayomi sidecar did not start',
-          severity: 'error',
-        });
-      }
-    } catch (error) {
-      setSuwayomiRunning(false);
+      await setSetting('suwayomi_enabled', checked);
+      setSuwayomiEnabled(checked);
       setSnackbar({
         open: true,
-        message: (error as Error).message || 'Failed to start Suwayomi sidecar',
+        message: checked
+          ? t('settings.suwayomi_runtime_desc')
+          : t('settings.suwayomi_runtime_disabled'),
+        severity: 'success',
+      });
+    } catch (error) {
+      console.error('Failed to save Suwayomi setting:', error);
+      setSnackbar({
+        open: true,
+        message: t('settings.failed_to_save'),
         severity: 'error',
       });
     }
@@ -180,32 +208,30 @@ export function AdvanceForm() {
     }
   };
 
-  const shareCrashLogs = async () => {
+  const saveDevMode = async (checked: boolean) => {
     try {
-      const logDir = await invoke<string>('get_log_dir', {});
-      const names = await invoke<string[]>('list_log_files', { directory: logDir });
-      const parts: string[] = [];
-      for (const name of names) {
-        try {
-          const content = await invoke<string>('read_text_file', { path: `${logDir}/${name}` });
-          parts.push(`===== ${name} =====\n${content}`);
-        } catch (error) {
-          parts.push(`===== ${name} =====\n<unreadable: ${String(error)}>`);
-        }
-      }
-      const text = parts.length > 0 ? parts.join('\n\n') : 'No application logs available';
-      const blob = new Blob([text], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `wzread-logs-${new Date().toISOString().slice(0, 10)}.txt`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      await setSetting('developer_mode', checked);
+      setDevMode(checked);
       setSnackbar({
         open: true,
-        message: t('settings.logs_exported'),
+        message: checked ? 'Developer mode enabled' : 'Developer mode disabled',
+        severity: 'success',
+      });
+    } catch (error) {
+      setSnackbar({
+        open: true,
+        message: String(error),
+        severity: 'error',
+      });
+    }
+  };
+
+  const shareCrashLogs = async () => {
+    try {
+      const savedPath = await invoke<string>('export_logs_to_downloads', {});
+      setSnackbar({
+        open: true,
+        message: `${t('settings.logs_exported')}: ${savedPath}`,
         severity: 'success',
       });
     } catch (error) {
@@ -346,49 +372,53 @@ export function AdvanceForm() {
           border: `1px solid ${theme.palette.divider}`,
         }}
       >
-        <Box sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-            <Box>
-              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
-                {t('settings.verbose_logging')}
-              </Typography>
-              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                {t('settings.verbose_logging_desc')}
-              </Typography>
+        {devMode && (
+          <>
+            <Box sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                <Box>
+                  <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+                    {t('settings.verbose_logging')}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                    {t('settings.verbose_logging_desc')}
+                  </Typography>
+                </Box>
+                <Switch
+                  checked={verboseLog}
+                  onChange={(_, checked) => {
+                    setVerboseLog(checked);
+                    saveVerboseLog(checked);
+                  }}
+                  disabled={loading}
+                  sx={{ color: verboseLog ? theme.palette.primary.main : theme.palette.text.secondary }}
+                />
+              </Box>
             </Box>
-            <Switch
-              checked={verboseLog}
-              onChange={(_, checked) => {
-                setVerboseLog(checked);
-                saveVerboseLog(checked);
-              }}
-              disabled={loading}
-              sx={{ color: verboseLog ? theme.palette.primary.main : theme.palette.text.secondary }}
-            />
-          </Box>
-        </Box>
 
-        <Box sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-            <Box>
-              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
-                Allow unchecked extension sites
-              </Typography>
-              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                Let extensions fetch from hosts that are not listed in their manifest site allow-list
-              </Typography>
+            <Box sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                <Box>
+                  <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+                    Allow unchecked extension sites
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                    Let extensions fetch from hosts that are not listed in their manifest site allow-list
+                  </Typography>
+                </Box>
+                <Switch
+                  checked={allowUncheckedSites}
+                  onChange={(_, checked) => {
+                    setAllowUncheckedSites(checked);
+                    saveAllowUncheckedSites(checked);
+                  }}
+                  disabled={loading}
+                  sx={{ color: allowUncheckedSites ? theme.palette.primary.main : theme.palette.text.secondary }}
+                />
+              </Box>
             </Box>
-            <Switch
-              checked={allowUncheckedSites}
-              onChange={(_, checked) => {
-                setAllowUncheckedSites(checked);
-                saveAllowUncheckedSites(checked);
-              }}
-              disabled={loading}
-              sx={{ color: allowUncheckedSites ? theme.palette.primary.main : theme.palette.text.secondary }}
-            />
-          </Box>
-        </Box>
+          </>
+        )}
 
         <Box sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
@@ -432,28 +462,32 @@ export function AdvanceForm() {
           </Box>
         </Box>
 
-        <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-            <Box>
-              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
-                {t('settings.suwayomi_runtime')}
-              </Typography>
-              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                {suwayomiRunning
-                  ? t('settings.suwayomi_runtime_running')
-                  : t('settings.suwayomi_runtime_desc')}
-              </Typography>
-            </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Switch
-                checked={suwayomiRunning}
-                onChange={() => void saveSuwayomiEnabled()}
-                disabled={loading || suwayomiRunning}
-                sx={{ color: suwayomiRunning ? theme.palette.primary.main : theme.palette.text.secondary }}
-              />
+        {!isAndroid && (
+          <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+              <Box>
+                <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+                  {t('settings.suwayomi_runtime')}
+                </Typography>
+                <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                  {!suwayomiEnabled
+                    ? t('settings.suwayomi_runtime_disabled')
+                    : suwayomiRunning
+                      ? t('settings.suwayomi_runtime_running')
+                      : t('settings.suwayomi_runtime_desc')}
+                </Typography>
+              </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Switch
+                  checked={suwayomiEnabled}
+                  onChange={(_, checked) => void saveSuwayomiEnabled(checked)}
+                  disabled={loading}
+                  sx={{ color: suwayomiEnabled ? theme.palette.primary.main : theme.palette.text.secondary }}
+                />
+              </Box>
             </Box>
           </Box>
-        </Box>
+        )}
 
         <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
@@ -485,30 +519,70 @@ export function AdvanceForm() {
           </Box>
         </Box>
 
+        {devMode && (
+          <>
+            <Box sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                <Box>
+                  <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+                    {t('settings.export_logs')}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                    {t('settings.export_logs_desc')}
+                  </Typography>
+                </Box>
+                <Button
+                  variant="outlined"
+                  startIcon={<DownloadIcon />}
+                  onClick={shareCrashLogs}
+                  sx={{
+                    color: theme.palette.text.primary,
+                    '&:hover': { bgcolor: theme.palette.action.hover },
+                    textTransform: 'none',
+                    border: `1px solid ${theme.palette.divider}`,
+                    minWidth: 100,
+                  }}
+                >
+                  {t('common.export')}
+                </Button>
+              </Box>
+            </Box>
+
+            <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
+              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600, mb: 0.5 }}>
+                Active extensions
+              </Typography>
+              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                {activeExts.length > 0 ? activeExts.join(', ') : 'None'}
+              </Typography>
+              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600, mt: 1.5, mb: 0.5 }}>
+                Screen size
+              </Typography>
+              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                {screenSize.w} x {screenSize.h} (DPR {screenSize.dpr.toFixed(2)})
+              </Typography>
+            </Box>
+          </>
+        )}
+
         <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
             <Box>
               <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
-                {t('settings.export_logs')}
+                Developer mode
               </Typography>
               <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                {t('settings.export_logs_desc')}
+                Show verbose logging, unchecked extension sites and log export controls
               </Typography>
             </Box>
-            <Button
-              variant="outlined"
-              startIcon={<DownloadIcon />}
-              onClick={shareCrashLogs}
-              sx={{
-                color: theme.palette.text.primary,
-                '&:hover': { bgcolor: theme.palette.action.hover },
-                textTransform: 'none',
-                border: `1px solid ${theme.palette.divider}`,
-                minWidth: 100,
+            <Switch
+              checked={devMode}
+              onChange={(_, checked) => {
+                void saveDevMode(checked);
               }}
-            >
-              {t('common.export')}
-            </Button>
+              disabled={loading}
+              sx={{ color: devMode ? theme.palette.primary.main : theme.palette.text.secondary }}
+            />
           </Box>
         </Box>
       </Paper>
@@ -529,26 +603,6 @@ export function AdvanceForm() {
           }}
         >
           {snackbar.message}
-        </Alert>
-      </Snackbar>
-
-      <Snackbar
-        open={suwayomiAlert.open}
-        autoHideDuration={6000}
-        onClose={() => setSuwayomiAlert((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        <Alert
-          onClose={() => setSuwayomiAlert((prev) => ({ ...prev, open: false }))}
-          severity="success"
-          sx={{
-            bgcolor: theme.palette.glass.main, backdropFilter: 'blur(18px) saturate(140%)',
-            color: theme.palette.text.primary,
-            borderRadius: 2,
-            '& .MuiAlert-icon': { color: theme.palette.success.main },
-          }}
-        >
-          {suwayomiAlert.message}
         </Alert>
       </Snackbar>
     </>

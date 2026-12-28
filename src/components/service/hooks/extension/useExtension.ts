@@ -1,6 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import { invokeEvent } from '../events/useAppEvents';
+import { socket } from '~/api/socket';
 import type { ChapterImagesResult, NovelChapterContent } from '~/components/types/api';
 
 export interface DownloadExtensionResponse {
@@ -34,19 +33,20 @@ export interface ExtensionSearchProgress {
   duration_ms?: number;
 }
 
-export function onExtensionSearchProgress(
+export async function onExtensionSearchProgress(
   handler: (progress: ExtensionSearchProgress) => void,
   onDone?: (searchId: string) => void,
 ): Promise<() => void> {
-  return listen<any>('app:event', (event) => {
-    const message = event.payload;
-    if (message?.jsonrpc !== '2.0') return;
-    if (message.method === 'extension_search_result') {
-      handler(message.params);
-    } else if (message.method === 'extension_search_done') {
-      onDone?.(message.params?.search_id);
+  if (!(await socket.available())) {
+    throw new Error('Search unavailable over WebSocket');
+  }
+  return socket.onPush((frame) => {
+    if (frame.type === 'search.result') {
+      handler(frame.payload as ExtensionSearchProgress);
+    } else if (frame.type === 'search.done') {
+      onDone?.(frame.payload?.search_id);
     }
-  }).then((unlisten) => () => unlisten());
+  });
 }
 
 export function startExtensionSearch(
@@ -56,12 +56,18 @@ export function startExtensionSearch(
   page?: number,
   kind?: string,
 ): Promise<string> {
-  return invoke<string>('search_extensions_stream', {
-    extensionId: extension_id,
-    queryType: query_type,
+  const payload = {
+    extension_id,
+    query_type,
     query: query ?? null,
     page: page ?? null,
     kind: kind ?? null,
+  };
+  return socket.request<{ search_id: string }>('search.start', payload).then((result) => {
+    if (!result?.search_id) {
+      throw new Error('Search unavailable over WebSocket');
+    }
+    return result.search_id;
   });
 }
 
@@ -198,15 +204,31 @@ export function downloadExtension(
   source_id?: string | number,
   source_name?: string,
 ): Promise<DownloadExtensionResponse> {
-  return invokeEvent<DownloadExtensionResponse>('download_extension', {
-    extension_id,
-    source_id,
-    source_name,
-  });
+  return socket
+    .request<DownloadExtensionResponse>('extension.download', {
+      extension_id,
+      source_id: source_id ?? null,
+      source_name: source_name ?? null,
+    })
+    .then(
+      (result) =>
+        result ??
+        invokeEvent<DownloadExtensionResponse>('download_extension', {
+          extension_id,
+          source_id,
+          source_name,
+        }),
+    );
 }
 
 export function fetchExtensionDownloadStatus(
   worker_id: string,
 ): Promise<ExtensionDownloadStatus> {
-  return invokeEvent<ExtensionDownloadStatus>('get_extension_download_status', { worker_id });
+  return socket
+    .request<ExtensionDownloadStatus>('extension.download.status', { worker_id })
+    .then(
+      (result) =>
+        result ??
+        invokeEvent<ExtensionDownloadStatus>('get_extension_download_status', { worker_id }),
+    );
 }

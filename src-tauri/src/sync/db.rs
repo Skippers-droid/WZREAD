@@ -1,7 +1,7 @@
 use rusqlite::Transaction;
 use serde_json::Value;
 
-use crate::{ChangeOp, ChangeRecord, DeletionTombstone, SyncState};
+use super::{ChangeOp, ChangeRecord, DeletionTombstone, SyncState};
 
 pub fn get_device_id(conn: &rusqlite::Connection) -> Result<String, String> {
     let id: String = conn

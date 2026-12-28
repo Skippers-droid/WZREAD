@@ -7,16 +7,70 @@ use anyhow::Result;
 use getrandom::getrandom;
 use serde_json::Value;
 
-use crate::db::{DbConn, DbPool};
-use crate::tracker_api::TrackerConfig;
+use super::api;
+use super::kitsu;
+use super::mangaupdates;
+use super::api::TrackerConfig;
 
 static DEVICE_KEY: OnceLock<[u8; 32]> = OnceLock::new();
+static DB_PATH: OnceLock<PathBuf> = OnceLock::new();
+static KEY_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init_paths(db_path: PathBuf, key_dir: PathBuf) {
+    let _ = DB_PATH.set(db_path);
+    let _ = KEY_DIR.set(key_dir);
+}
+
+fn db_path() -> Result<PathBuf, String> {
+    DB_PATH
+        .get()
+        .cloned()
+        .ok_or_else(|| "Tracker storage is not initialised".to_string())
+}
+
+fn key_dir() -> Result<PathBuf, String> {
+    KEY_DIR
+        .get()
+        .cloned()
+        .ok_or_else(|| "Tracker storage is not initialised".to_string())
+}
+
+fn open_conn() -> Result<rusqlite::Connection> {
+    let conn = rusqlite::Connection::open(db_path().map_err(anyhow::Error::msg)?)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(conn)
+}
+
+fn settings_get(conn: &rusqlite::Connection, key: &str) -> Result<Option<Value>> {
+    let result: std::result::Result<String, rusqlite::Error> =
+        conn.query_row("SELECT value FROM settings WHERE key = ?", [key], |row| {
+            row.get(0)
+        });
+    match result {
+        Ok(value) => Ok(serde_json::from_str(&value).map_err(anyhow::Error::msg)?),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(anyhow::Error::msg(e)),
+    }
+}
+
+fn settings_set(conn: &rusqlite::Connection, key: &str, value: &Value) -> Result<()> {
+    let value_str = serde_json::to_string(value)?;
+    conn.execute(
+        r#"
+        INSERT INTO settings (key, value)
+        VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+        "#,
+        rusqlite::params![key, value_str],
+    )?;
+    Ok(())
+}
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-fn from_hex(s: &str) -> Result<Vec<u8>, String> {
+fn from_hex(s: &str) -> std::result::Result<Vec<u8>, String> {
     if s.len() % 2 != 0 {
         return Err("Invalid hex length".to_string());
     }
@@ -49,15 +103,11 @@ fn read_key_file(path: &PathBuf) -> Option<[u8; 32]> {
     }
 }
 
-fn load_or_create_key() -> Result<[u8; 32], String> {
+fn load_or_create_key() -> std::result::Result<[u8; 32], String> {
     if let Some(key) = DEVICE_KEY.get() {
         return Ok(*key);
     }
-    let db_path = crate::db::pool::get_db_path().map_err(|e| format!("{:#}", e))?;
-    let dir = db_path
-        .parent()
-        .ok_or_else(|| "Database path has no parent directory".to_string())?
-        .to_path_buf();
+    let dir = key_dir()?;
     let key_path = dir.join("sensitive.key");
 
     let key = match read_key_file(&key_path) {
@@ -89,7 +139,7 @@ fn load_or_create_key() -> Result<[u8; 32], String> {
 pub struct TrackerService;
 
 impl TrackerService {
-    pub fn encrypt_key(plain: &str) -> Result<String, String> {
+    pub fn encrypt_key(plain: &str) -> std::result::Result<String, String> {
         if plain.is_empty() {
             return Ok(String::new());
         }
@@ -102,7 +152,7 @@ impl TrackerService {
         Ok(format!("enc:v1:{}:{}", to_hex(&nonce_bytes), to_hex(&ct)))
     }
 
-    pub fn decrypt_key(stored: &str) -> Result<Option<String>, String> {
+    pub fn decrypt_key(stored: &str) -> std::result::Result<Option<String>, String> {
         if stored.is_empty() {
             return Ok(None);
         }
@@ -143,8 +193,8 @@ impl TrackerService {
         }
     }
 
-    fn load_tracker_config(conn: &DbConn, key: &str) -> Result<Option<TrackerConfig>> {
-        let val: Option<Value> = crate::services::SettingsService::get_setting(conn, key)?;
+    fn load_tracker_config(conn: &rusqlite::Connection, key: &str) -> Result<Option<TrackerConfig>> {
+        let val = settings_get(conn, key)?;
         match val {
             Some(v) => {
                 let mut tracker: Option<TrackerConfig> = serde_json::from_value(v).ok();
@@ -166,15 +216,25 @@ impl TrackerService {
         }
     }
 
-    pub fn get_mangabaka_tracker_config(conn: &DbConn) -> Result<Option<TrackerConfig>> {
+    pub fn get_mangabaka_tracker_config(
+        conn: &rusqlite::Connection,
+    ) -> Result<Option<TrackerConfig>> {
         Self::load_tracker_config(conn, "mangabaka_tracker")
     }
 
-    pub fn get_mangaupdates_tracker_config(conn: &DbConn) -> Result<Option<TrackerConfig>> {
+    pub fn get_mangaupdates_tracker_config(
+        conn: &rusqlite::Connection,
+    ) -> Result<Option<TrackerConfig>> {
         Self::load_tracker_config(conn, "mangaupdates_tracker")
     }
 
-    pub fn get_all_tracker_configs(conn: &DbConn) -> Result<Vec<TrackerConfig>> {
+    pub fn get_kitsu_tracker_config(
+        conn: &rusqlite::Connection,
+    ) -> Result<Option<TrackerConfig>> {
+        Self::load_tracker_config(conn, "kitsu_tracker")
+    }
+
+    pub fn get_all_tracker_configs(conn: &rusqlite::Connection) -> Result<Vec<TrackerConfig>> {
         let mut trackers = Vec::new();
         if let Some(t) = Self::get_mangabaka_tracker_config(conn)? {
             trackers.push(t);
@@ -182,35 +242,59 @@ impl TrackerService {
         if let Some(t) = Self::get_mangaupdates_tracker_config(conn)? {
             trackers.push(t);
         }
+        if let Some(t) = Self::get_kitsu_tracker_config(conn)? {
+            trackers.push(t);
+        }
         Ok(trackers)
     }
 
-    pub fn save_mangabaka_tracker_config(conn: &DbConn, tracker: &TrackerConfig) -> Result<()> {
+    pub fn save_mangabaka_tracker_config(
+        conn: &rusqlite::Connection,
+        tracker: &TrackerConfig,
+    ) -> Result<()> {
         Self::store_tracker_config(conn, "mangabaka_tracker", tracker)
     }
 
-    pub fn save_mangaupdates_tracker_config(conn: &DbConn, tracker: &TrackerConfig) -> Result<()> {
+    pub fn save_mangaupdates_tracker_config(
+        conn: &rusqlite::Connection,
+        tracker: &TrackerConfig,
+    ) -> Result<()> {
         Self::store_tracker_config(conn, "mangaupdates_tracker", tracker)
     }
 
-    pub fn save_tracker_config_by_name(conn: &DbConn, tracker: &TrackerConfig) -> Result<()> {
-        if tracker.name == "MangaUpdates" {
-            Self::save_mangaupdates_tracker_config(conn, tracker)
-        } else {
-            Self::save_mangabaka_tracker_config(conn, tracker)
+    pub fn save_kitsu_tracker_config(
+        conn: &rusqlite::Connection,
+        tracker: &TrackerConfig,
+    ) -> Result<()> {
+        Self::store_tracker_config(conn, "kitsu_tracker", tracker)
+    }
+
+    pub fn save_tracker_config_by_name(
+        conn: &rusqlite::Connection,
+        tracker: &TrackerConfig,
+    ) -> Result<()> {
+        match tracker.name.as_str() {
+            "MangaUpdates" => Self::save_mangaupdates_tracker_config(conn, tracker),
+            "Kitsu" => Self::save_kitsu_tracker_config(conn, tracker),
+            _ => Self::save_mangabaka_tracker_config(conn, tracker),
         }
     }
 
-    fn store_tracker_config(conn: &DbConn, key: &str, tracker: &TrackerConfig) -> Result<()> {
+    fn store_tracker_config(
+        conn: &rusqlite::Connection,
+        key: &str,
+        tracker: &TrackerConfig,
+    ) -> Result<()> {
         let mut stored_tracker = tracker.clone();
         if let Some(plain) = stored_tracker.api_key.clone() {
             stored_tracker.api_key = Some(Self::encrypt_key(&plain).map_err(anyhow::Error::msg)?);
         }
         if let Some(plain) = stored_tracker.api_key_2.clone() {
-            stored_tracker.api_key_2 = Some(Self::encrypt_key(&plain).map_err(anyhow::Error::msg)?);
+            stored_tracker.api_key_2 =
+                Some(Self::encrypt_key(&plain).map_err(anyhow::Error::msg)?);
         }
         let tracker_json = serde_json::to_value(&stored_tracker)?;
-        crate::services::SettingsService::set_setting(conn, key, &tracker_json)?;
+        settings_set(conn, key, &tracker_json)?;
 
         Ok(())
     }
@@ -232,24 +316,27 @@ impl TrackerService {
             .unwrap_or(false)
     }
 
+    pub fn is_kitsu_configured(tracker: &Option<TrackerConfig>) -> bool {
+        Self::is_mangaupdates_configured(tracker)
+    }
+
     pub async fn sync_tracked_comic(
-        pool: &DbPool,
         extension_id: &str,
         id: &str,
         title: &str,
         progress_chapter: Option<f64>,
     ) -> Result<Value> {
-        let kind = {
-            let conn = DbConn::get(pool)?;
+        let requested_kind: Option<&'static str> = {
+            let conn = open_conn()?;
             let key = format!("tracked_manga_{}_{}", extension_id, id);
-            let tracked: Option<Value> =
-                crate::services::SettingsService::get_setting(&conn, &key)?;
+            let tracked = settings_get(&conn, &key)?;
             let mut kind: Option<&'static str> = None;
             if let Some(obj) = tracked.as_ref().and_then(|t| t.as_object()) {
-                if obj.get("tracker").and_then(|v| v.as_str()) == Some("mangabaka") {
-                    kind = Some("mangabaka");
-                } else if obj.get("tracker").and_then(|v| v.as_str()) == Some("mangaupdates") {
-                    kind = Some("mangaupdates");
+                match obj.get("tracker").and_then(|v| v.as_str()) {
+                    Some("mangabaka") => kind = Some("mangabaka"),
+                    Some("mangaupdates") => kind = Some("mangaupdates"),
+                    Some("kitsu") => kind = Some("kitsu"),
+                    _ => {}
                 }
             }
             if kind.is_none()
@@ -268,81 +355,107 @@ impl TrackerService {
             {
                 kind = Some("mangaupdates");
             }
-            if kind.is_none() {
-                // Fall back to the first available tracker config.
-                if Self::get_mangabaka_tracker_config(&conn)?.is_some() {
-                    kind = Some("mangabaka");
-                } else if Self::get_mangaupdates_tracker_config(&conn)?.is_some() {
-                    kind = Some("mangaupdates");
-                }
+            if kind.is_none()
+                && tracked
+                    .as_ref()
+                    .map(|t| t.get("kitsu_manga_id").is_some())
+                    .unwrap_or(false)
+            {
+                kind = Some("kitsu");
             }
             kind
         };
 
-        let kind = match kind {
-            Some(k) => k,
-            None => return Err(anyhow::anyhow!("No tracker configured")),
+        let candidates: Vec<(&'static str, TrackerConfig)> = {
+            let conn = open_conn()?;
+            let mut out = Vec::new();
+            for (kind, creds, config) in [
+                (
+                    "mangabaka",
+                    false,
+                    Self::get_mangabaka_tracker_config(&conn)?,
+                ),
+                (
+                    "mangaupdates",
+                    true,
+                    Self::get_mangaupdates_tracker_config(&conn)?,
+                ),
+                ("kitsu", true, Self::get_kitsu_tracker_config(&conn)?),
+            ] {
+                let Some(t) = config else { continue };
+                if !t.enabled {
+                    continue;
+                }
+                let has_credentials = if creds {
+                    t.api_key.as_ref().map(|k| !k.is_empty()).unwrap_or(false)
+                        && t.api_key_2.as_ref().map(|k| !k.is_empty()).unwrap_or(false)
+                } else {
+                    t.api_key.as_ref().map(|k| !k.is_empty()).unwrap_or(false)
+                };
+                if !has_credentials {
+                    continue;
+                }
+                out.push((kind, t));
+            }
+            out
         };
 
-        let tracker = {
-            let conn = DbConn::get(pool)?;
-            let t = match kind {
-                "mangabaka" => Self::get_mangabaka_tracker_config(&conn)?,
-                _ => Self::get_mangaupdates_tracker_config(&conn)?,
-            };
-            let Some(t) = t else {
-                return Err(anyhow::anyhow!(
-                    "{} tracker is not configured",
-                    if kind == "mangabaka" {
-                        "MangaBaka"
-                    } else {
-                        "MangaUpdates"
-                    }
-                ));
-            };
-            if !t.enabled {
-                return Err(anyhow::anyhow!("Tracker is not enabled"));
-            }
-            let has_credentials = if kind == "mangabaka" {
-                t.api_key.as_ref().map(|k| !k.is_empty()).unwrap_or(false)
-            } else {
-                t.api_key.as_ref().map(|k| !k.is_empty()).unwrap_or(false)
-                    && t.api_key_2.as_ref().map(|k| !k.is_empty()).unwrap_or(false)
-            };
-            if !has_credentials {
-                return Err(anyhow::anyhow!(
-                    "{} API credentials are not configured",
-                    if kind == "mangabaka" {
-                        "MangaBaka"
-                    } else {
-                        "MangaUpdates"
-                    }
-                ));
-            }
-            t
-        };
+        if candidates.is_empty() {
+            return Err(anyhow::anyhow!("No tracker configured"));
+        }
 
-        match kind {
-            "mangabaka" => {
-                Self::sync_to_mangabaka(pool, &tracker, extension_id, id, title, progress_chapter)
+        let targets: Vec<(&'static str, TrackerConfig)> = match requested_kind {
+            Some(kind) => candidates.into_iter().filter(|(k, _)| *k == kind).collect(),
+            None => candidates,
+        };
+        if targets.is_empty() {
+            return Err(anyhow::anyhow!(
+                "Requested tracker is not configured or not enabled"
+            ));
+        }
+
+        let mut synced_any = false;
+        let mut last_error = String::new();
+        for (kind, tracker) in &targets {
+            let result = match *kind {
+                "mangabaka" => {
+                    Self::sync_to_mangabaka(tracker, extension_id, id, title, progress_chapter)
+                        .await
+                }
+                "mangaupdates" => {
+                    Self::sync_to_mangaupdates(
+                        tracker,
+                        extension_id,
+                        id,
+                        title,
+                        progress_chapter,
+                    )
                     .await
-            }
-            _ => {
-                Self::sync_to_mangaupdates(
-                    pool,
-                    &tracker,
-                    extension_id,
-                    id,
-                    title,
-                    progress_chapter,
-                )
-                .await
+                }
+                _ => {
+                    Self::sync_to_kitsu(tracker, extension_id, id, title, progress_chapter).await
+                }
+            };
+            match result {
+                Ok(_) => synced_any = true,
+                Err(e) => {
+                    tracing::warn!("{} tracker sync failed: {}", kind, e);
+                    last_error = format!("{:#}", e);
+                }
             }
         }
+
+        if !synced_any {
+            return Err(anyhow::anyhow!(last_error));
+        }
+
+        let conn = open_conn()?;
+        let key = format!("tracked_manga_{}_{}", extension_id, id);
+        let tracked = settings_get(&conn, &key)?.unwrap_or_else(|| serde_json::json!({}));
+        Ok(tracked)
     }
 
     async fn sync_to_mangabaka(
-        pool: &DbPool,
         tracker: &TrackerConfig,
         extension_id: &str,
         id: &str,
@@ -355,11 +468,11 @@ impl TrackerService {
             .filter(|k| !k.is_empty())
             .ok_or_else(|| anyhow::anyhow!("No MangaBaka API key configured"))?;
 
-        crate::tracker_api::verify_mangabaka_key(&api_key)
+        api::verify_mangabaka_key(&api_key)
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
 
-        let series_id = crate::tracker_api::match_mangabaka_series_id(title)
+        let series_id = api::match_mangabaka_series_id(title)
             .await
             .map_err(|e| anyhow::anyhow!(e))?
             .ok_or_else(|| anyhow::anyhow!("Could not find \"{}\" on MangaBaka", title))?;
@@ -368,19 +481,17 @@ impl TrackerService {
         if let Some(p) = progress_chapter {
             payload["progress_chapter"] = serde_json::json!(p);
         }
-        let entry = crate::tracker_api::upsert_library_entry(&api_key, series_id, &payload)
+        let entry = api::upsert_library_entry(&api_key, series_id, &payload)
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
 
-        let info = crate::tracker_api::get_mangabaka_series_info(series_id)
+        let info = api::get_mangabaka_series_info(series_id)
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
 
         let key = format!("tracked_manga_{}_{}", extension_id, id);
-        let conn = DbConn::get(pool)?;
-        let mut tracked: Value =
-            crate::services::SettingsService::get_setting::<Value>(&conn, &key)?
-                .unwrap_or_else(|| serde_json::json!({}));
+        let conn = open_conn()?;
+        let mut tracked = settings_get(&conn, &key)?.unwrap_or_else(|| serde_json::json!({}));
         if let Some(obj) = tracked.as_object_mut() {
             obj.insert(
                 "extension_id".to_string(),
@@ -415,13 +526,13 @@ impl TrackerService {
                 "last_synced_at".to_string(),
                 Value::String(chrono::Utc::now().to_rfc3339()),
             );
+            obj.insert("tracker".to_string(), Value::String("mangabaka".into()));
         }
-        crate::services::SettingsService::set_setting(&conn, &key, &tracked)?;
+        settings_set(&conn, &key, &tracked)?;
         Ok(tracked)
     }
 
     async fn sync_to_mangaupdates(
-        pool: &DbPool,
         tracker: &TrackerConfig,
         extension_id: &str,
         id: &str,
@@ -434,8 +545,7 @@ impl TrackerService {
             .filter(|k| !k.is_empty())
             .ok_or_else(|| anyhow::anyhow!("No MangaUpdates session token configured"))?;
 
-        // Search for the series on MangaUpdates
-        let search_results = crate::mangaupdates_api::search_series(title, Some(1))
+        let search_results = mangaupdates::search_series(title, Some(1))
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
         let series = search_results
@@ -447,16 +557,14 @@ impl TrackerService {
             .id
             .ok_or_else(|| anyhow::anyhow!("Series has no ID"))?;
 
-        // Determine reading status from progress
         let status = if progress_chapter.unwrap_or(0.0) > 0.0 {
-            "reading"
+            "Reading"
         } else {
-            "plan to read"
+            "Plan to Read"
         };
         let chapters_read = progress_chapter.map(|p| p as i64);
 
-        // Update user's series on MangaUpdates
-        let _entry = crate::mangaupdates_api::update_user_series(
+        let _entry = mangaupdates::update_user_series(
             &session_token,
             series_id,
             status,
@@ -468,10 +576,8 @@ impl TrackerService {
         .map_err(|e| anyhow::anyhow!(e))?;
 
         let key = format!("tracked_manga_{}_{}", extension_id, id);
-        let conn = DbConn::get(pool)?;
-        let mut tracked: Value =
-            crate::services::SettingsService::get_setting::<Value>(&conn, &key)?
-                .unwrap_or_else(|| serde_json::json!({}));
+        let conn = open_conn()?;
+        let mut tracked = settings_get(&conn, &key)?.unwrap_or_else(|| serde_json::json!({}));
         if let Some(obj) = tracked.as_object_mut() {
             obj.insert(
                 "extension_id".to_string(),
@@ -495,8 +601,92 @@ impl TrackerService {
                 "last_synced_at".to_string(),
                 Value::String(chrono::Utc::now().to_rfc3339()),
             );
+            obj.insert(
+                "tracker".to_string(),
+                Value::String("mangaupdates".into()),
+            );
         }
-        crate::services::SettingsService::set_setting(&conn, &key, &tracked)?;
+        settings_set(&conn, &key, &tracked)?;
+        Ok(tracked)
+    }
+
+    async fn sync_to_kitsu(
+        tracker: &TrackerConfig,
+        extension_id: &str,
+        id: &str,
+        title: &str,
+        progress_chapter: Option<f64>,
+    ) -> Result<Value> {
+        let username = tracker
+            .api_key
+            .clone()
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("No Kitsu username configured"))?;
+        let password = tracker
+            .api_key_2
+            .clone()
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("No Kitsu password configured"))?;
+
+        let token = kitsu::login(&username, &password)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let user_id = kitsu::current_user_id(&token)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+
+        let results = kitsu::search_manga(title, 1)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let manga = results
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("Could not find \"{}\" on Kitsu", title))?;
+        let manga_id = manga
+            .id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Series has no ID"))?;
+
+        let status = if progress_chapter.unwrap_or(0.0) > 0.0 {
+            "current"
+        } else {
+            "planned"
+        };
+        let progress = progress_chapter.map(|p| p as i64);
+
+        let entry = kitsu::upsert_library_entry(&token, &user_id, &manga_id, status, progress)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+
+        let key = format!("tracked_manga_{}_{}", extension_id, id);
+        let conn = open_conn()?;
+        let mut tracked = settings_get(&conn, &key)?.unwrap_or_else(|| serde_json::json!({}));
+        if let Some(obj) = tracked.as_object_mut() {
+            obj.insert(
+                "extension_id".to_string(),
+                Value::String(extension_id.to_string()),
+            );
+            obj.insert("ext_id".to_string(), Value::String(id.to_string()));
+            obj.insert("title".to_string(), Value::String(title.to_string()));
+            obj.insert("kitsu_manga_id".to_string(), serde_json::json!(manga_id));
+            obj.insert(
+                "kitsu_title".to_string(),
+                serde_json::json!(manga.canonical_title),
+            );
+            obj.insert(
+                "latest_chapter".to_string(),
+                serde_json::json!(manga.chapter_count),
+            );
+            obj.insert("total_chapters".to_string(), serde_json::json!(false));
+            obj.insert("status".to_string(), serde_json::json!(status));
+            obj.insert("entry".to_string(), entry);
+            obj.insert(
+                "last_synced_at".to_string(),
+                Value::String(chrono::Utc::now().to_rfc3339()),
+            );
+            obj.insert("tracker".to_string(), Value::String("kitsu".into()));
+        }
+        settings_set(&conn, &key, &tracked)?;
         Ok(tracked)
     }
 }

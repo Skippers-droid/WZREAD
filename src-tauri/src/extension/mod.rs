@@ -3,7 +3,6 @@ mod extension_ops;
 mod handler;
 mod manga_ops;
 pub mod provider;
-mod update_ops;
 
 pub use wzread_extension::helpers;
 pub use wzread_extension::http_proxy;

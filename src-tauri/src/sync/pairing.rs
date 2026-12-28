@@ -7,8 +7,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
-use crate::framing;
-use crate::sessions::next_session_id;
+use super::framing;
+use super::sessions::next_session_id;
 
 type HmacSha256 = Hmac<Sha256>;
 

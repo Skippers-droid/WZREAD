@@ -1,0 +1,183 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export interface ServerFrame {
+  id?: string | null;
+  type: string;
+  payload?: any;
+}
+
+export type PushHandler = (frame: ServerFrame) => void;
+
+interface PendingRequest {
+  resolve: (value: any) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+class WsClient {
+  private ws: WebSocket | null = null;
+  private connecting: Promise<WebSocket | null> | null = null;
+  private pending = new Map<string, PendingRequest>();
+  private pushHandlers = new Set<PushHandler>();
+  private authWaiters: Array<(ok: boolean) => void> = [];
+  private seq = 0;
+  private unreachable = false;
+
+  private async connect(): Promise<WebSocket | null> {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      return this.ws;
+    }
+    if (this.connecting) {
+      return this.connecting;
+    }
+    if (this.unreachable) {
+      return null;
+    }
+    this.connecting = (async () => {
+      try {
+        const info = await invoke<{ url: string; token: string } | null>('server_info');
+        if (!info?.url || !info?.token) {
+          this.unreachable = true;
+          return null;
+        }
+        const ws = new WebSocket(info.url);
+        const opened = new Promise<void>((resolve, reject) => {
+          ws.onopen = () => resolve();
+          ws.onerror = () => reject(new Error('WebSocket connection failed'));
+        });
+        ws.onmessage = (event) => {
+          try {
+            this.dispatch(JSON.parse(event.data as string));
+          } catch {
+            return;
+          }
+        };
+        ws.onclose = () => {
+          if (this.ws === ws) {
+            this.ws = null;
+          }
+          this.failAll(new Error('WebSocket closed'));
+        };
+        await opened;
+        const authed = new Promise<boolean>((resolve) => {
+          this.authWaiters.push(resolve);
+        });
+        ws.send(
+          JSON.stringify({ id: 'auth', type: 'auth', payload: { token: info.token } }),
+        );
+        const ok = await authed;
+        if (!ok) {
+          this.unreachable = true;
+          ws.close();
+          return null;
+        }
+        this.ws = ws;
+        return ws;
+      } catch {
+        this.unreachable = true;
+        return null;
+      } finally {
+        this.connecting = null;
+      }
+    })();
+    return this.connecting;
+  }
+
+  private dispatch(frame: ServerFrame): void {
+    if (frame.id === 'auth') {
+      const ok = frame.type === 'ready';
+      for (const waiter of this.authWaiters.splice(0)) {
+        waiter(ok);
+      }
+      return;
+    }
+    if (frame.type === 'error' && frame.id && this.pending.has(frame.id)) {
+      const pending = this.pending.get(frame.id)!;
+      clearTimeout(pending.timer);
+      this.pending.delete(frame.id);
+      pending.reject(new Error(frame.payload?.message || 'WebSocket request failed'));
+      return;
+    }
+    if (frame.id && this.pending.has(frame.id)) {
+      const pending = this.pending.get(frame.id)!;
+      clearTimeout(pending.timer);
+      this.pending.delete(frame.id);
+      pending.resolve(frame.payload ?? null);
+      return;
+    }
+    for (const handler of this.pushHandlers) {
+      handler(frame);
+    }
+  }
+
+  private failAll(error: Error): void {
+    for (const [, pending] of this.pending) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  async available(): Promise<boolean> {
+    const ws = await this.connect();
+    return ws !== null;
+  }
+
+  async send(frame: ServerFrame): Promise<boolean> {
+    const ws = await this.connect();
+    if (!ws) {
+      return false;
+    }
+    ws.send(JSON.stringify(frame));
+    return true;
+  }
+
+  async request<T = any>(
+    type: string,
+    payload: any = {},
+    timeoutMs = 30000,
+  ): Promise<T | null> {
+    const ws = await this.connect();
+    if (!ws) {
+      throw new Error('WebSocket unavailable');
+    }
+    const id = `ws-${Date.now()}-${this.seq++}`;
+    return new Promise<T | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`WebSocket request timed out: ${type}`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => resolve(value as T | null),
+        reject,
+        timer,
+      });
+      ws.send(JSON.stringify({ id, type, payload }));
+    });
+  }
+
+  onPush(handler: PushHandler): () => void {
+    this.pushHandlers.add(handler);
+    return () => {
+      this.pushHandlers.delete(handler);
+    };
+  }
+}
+
+export const socket = new WsClient();
+
+export async function socketRequest<T = any>(
+  type: string,
+  payload: any = null,
+  timeoutMs?: number,
+): Promise<T | null> {
+  try {
+    return await socket.request<T>(type, payload ?? {}, timeoutMs);
+  } catch {
+    return null;
+  }
+}
+
+export function onSocketPush(handler: PushHandler): () => void {
+  return socket.onPush(handler);
+}

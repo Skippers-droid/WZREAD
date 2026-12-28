@@ -2,21 +2,20 @@ pub mod commands;
 pub mod db;
 pub mod extension;
 pub mod http_client;
-pub mod mangaupdates_api;
 pub mod models;
 pub mod paths;
+#[cfg(not(target_os = "android"))]
+pub mod server;
 pub mod services;
 pub mod suwayomi;
 pub mod sync;
-pub mod tracker_api;
 
 use commands::database::wipe_database_command;
 use commands::database::{get_log_dir, list_log_files};
 use commands::events::events;
-use commands::events::extension_event::search_extensions_stream;
 use commands::extension::{get_episode_streams, get_novel_chapter};
 use commands::settings::{
-    finish_onboarding, get_app_state, get_setting, save_initial_settings, set_setting, start_suwayomi,
+    finish_onboarding, get_app_state, get_setting, save_initial_settings, server_info, set_setting,
     suwayomi_status_ipc,
 };
 use commands::storage::{
@@ -27,7 +26,7 @@ use commands::library_scan::scan_library;
 use commands::extension_update::{get_auto_update_enabled, set_auto_update_enabled_cmd};
 use commands::theme::{list_custom_themes, pick_theme_folder};
 use commands::tts::speech;
-use sync::{
+use commands::sync::{
     sync_apply, sync_close_session, sync_discover, sync_pair, sync_preview, sync_start_host,
     sync_status, sync_stop_host,
 };
@@ -161,7 +160,6 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let app = builder
         .invoke_handler(tauri::generate_handler![
             events,
-            search_extensions_stream,
             get_novel_chapter,
             get_episode_streams,
             get_storage_dir,
@@ -177,8 +175,8 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             get_app_state,
             save_initial_settings,
             finish_onboarding,
-            start_suwayomi,
             suwayomi_status_ipc,
+            server_info,
             get_setting,
             set_setting,
             extension_fetch,
@@ -313,10 +311,39 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             start_update_check_task(pool.clone(), bus.clone());
             crate::commands::extension_update::start_auto_update_task(pool.clone());
 
+            if let Ok(db_path) = db::pool::get_db_path() {
+                let key_dir = db_path
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                crate::sync::tracker::service::init_paths(db_path, key_dir);
+            } else {
+                tracing::warn!("Tracker storage not initialised: database path unavailable");
+            }
+
             #[cfg(not(target_os = "android"))]
             {
-                crate::suwayomi::start();
+                let suwayomi_enabled = db::DbConn::get(&pool)
+                    .ok()
+                    .and_then(|conn| {
+                        crate::services::SettingsService::get_setting::<bool>(
+                            &conn,
+                            "suwayomi_enabled",
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                    .unwrap_or(true);
+                crate::suwayomi::set_runtime_enabled(suwayomi_enabled);
+                if suwayomi_enabled {
+                    crate::suwayomi::start();
+                } else {
+                    tracing::info!("Suwayomi runtime disabled by setting — sidecar will not start");
+                }
             }
+
+            #[cfg(not(target_os = "android"))]
+            crate::server::start(pool.clone(), bus.clone());
 
             Ok(())
             })();
@@ -333,10 +360,14 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             tauri::RunEvent::ExitRequested { .. } => {
                 #[cfg(not(target_os = "android"))]
                 crate::suwayomi::shutdown();
+                #[cfg(not(target_os = "android"))]
+                crate::server::shutdown();
             }
             tauri::RunEvent::Exit { .. } => {
                 #[cfg(not(target_os = "android"))]
                 crate::suwayomi::shutdown();
+                #[cfg(not(target_os = "android"))]
+                crate::server::shutdown();
             }
             _ => {}
         }

@@ -1,9 +1,22 @@
 import { useQuery } from '@tanstack/react-query';
 import { invokeEvent, invokeEventBatch } from '../events/useAppEvents';
+import { socket } from '~/api/socket';
 import type { SectionSettingsResponse, UserSettings } from '~/components/types/api';
 
+async function wsRequest<T>(type: string, payload: any): Promise<T | null> {
+  try {
+    return await socket.request<T>(type, payload);
+  } catch {
+    return null;
+  }
+}
+
 export function fetchSettings(): Promise<UserSettings> {
-  return invokeEvent<UserSettings>('get_settings', { section: 'all' });
+  return wsRequest<any>('settings.get', { section: 'all' }).then((result) =>
+    result
+      ? (result as UserSettings)
+      : invokeEvent<UserSettings>('get_settings', { section: 'all' }),
+  );
 }
 
 export function fetchAllSettings(): Promise<UserSettings> {
@@ -21,7 +34,11 @@ export function useAllSettings() {
 }
 
 export function fetchSettingsSection(section: string): Promise<SectionSettingsResponse> {
-  return invokeEvent<SectionSettingsResponse>('get_settings', { section });
+  return wsRequest<SectionSettingsResponse>('settings.get', { section }).then((result) =>
+    result
+      ? result
+      : invokeEvent<SectionSettingsResponse>('get_settings', { section }),
+  );
 }
 
 export function saveSettings(settings: UserSettings): Promise<void> {
@@ -37,7 +54,9 @@ export function saveUserAgent(user_agent: string): Promise<void> {
 }
 
 export function fetchSetting(key: string): Promise<any> {
-  return invokeEvent<any>('get_setting', { key });
+  return wsRequest<any>('settings.get', { key }).then((result) =>
+    result === null ? invokeEvent<any>('get_setting', { key }) : result,
+  );
 }
 
 export function fetchSettingsBatch(keys: string[]): Promise<any[]> {
@@ -47,5 +66,11 @@ export function fetchSettingsBatch(keys: string[]): Promise<any[]> {
 }
 
 export function setSetting(key: string, value: any): Promise<void> {
-  return invokeEvent<void>('set_setting', { key, value }).then(() => invalidateAllSettingsCache());
+  return wsRequest<any>('settings.set', { key, value })
+    .then((result) =>
+      result?.success
+        ? undefined
+        : invokeEvent<void>('set_setting', { key, value }),
+    )
+    .then(() => invalidateAllSettingsCache());
 }

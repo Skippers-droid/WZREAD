@@ -1,7 +1,9 @@
 import { Box, Typography, Chip, Button } from '@mui/material';
+import { useEffect } from 'react';
 import { FONT_FAMILIES } from '~/components/theme/overrides';
 import { FONT_SIZE_VALUES } from '~/components/ui/layout/sidebar/ReadingDrawer';
-import type { ProcessedParagraph, NovelReadingSettings, AppFont } from '~/components';
+import type { ProcessedParagraph, NovelReadingSettings, AppFont, ComicDisplaySettings } from '~/components';
+import { ComicPageOverlay, comicTranslateEngine } from '~/components/service/hooks/reader/comicTranslator';
 
 interface ChapterContentProps {
   isNovelBook: boolean;
@@ -33,6 +35,7 @@ interface ChapterContentProps {
   id: string;
   onPrevPage: () => void;
   onNextPage: () => void;
+  comicTranslate?: ComicDisplaySettings | null;
 }
 
 export function ChapterContent({
@@ -65,7 +68,16 @@ export function ChapterContent({
   id,
   onPrevPage,
   onNextPage,
+  comicTranslate,
 }: ChapterContentProps) {
+  useEffect(() => {
+    comicTranslateEngine.setChapter(`${id || 'default'}#${chapterNumber || '0'}`);
+  }, [id, chapterNumber]);
+
+  useEffect(() => {
+    comicTranslateEngine.setSettings(comicTranslate ?? null);
+  }, [comicTranslate]);
+
   if (isNovelBook) {
     return (
       <>
@@ -280,6 +292,13 @@ export function ChapterContent({
               target.style.display = 'none';
             }}
           />
+          {comicTranslate?.translateEnabled && (
+            <ComicPageOverlay
+              index={index}
+              enabled={comicTranslate.translateEnabled && Boolean(comicTranslate.translateApiUrl)}
+              active={isPagedMode && currentPage === index}
+            />
+          )}
           {isPagedMode && (
             <>
               <Box

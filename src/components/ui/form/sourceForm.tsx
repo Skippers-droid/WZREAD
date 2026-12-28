@@ -14,6 +14,7 @@ import {
   TrackerInfo,
 } from '~/components'
 import { invoke } from '@tauri-apps/api/core'
+import { socket } from '~/api/socket'
 import {
   Box,
   Paper,
@@ -89,7 +90,9 @@ export function SourceForm() {
 
   const refreshSyncStatus = useCallback(async () => {
     try {
-      const status = await invoke<any>('sync_status')
+      const status =
+        (await socket.request<any>('sync.status').catch(() => null)) ??
+        (await invoke<any>('sync_status'))
       setSyncStatus(status)
       setSyncEnabled(Boolean(status?.is_host))
       if (status?.host_port) setSyncPort(String(status.host_port))
@@ -786,7 +789,7 @@ export function SourceForm() {
                 disabled
                 sx={{ mb: 2 }}
               />
-              {editingTracker.name === 'MangaUpdates' ? (
+              {editingTracker.name === 'MangaUpdates' || editingTracker.name === 'Kitsu' ? (
                 <>
                   <TextField
                     margin="dense"
@@ -795,17 +798,25 @@ export function SourceForm() {
                     fullWidth
                     value={trackerApiKey}
                     onChange={(e) => setTrackerApiKey(e.target.value)}
-                    placeholder="MangaUpdates username"
+                    placeholder={
+                      editingTracker.name === 'Kitsu'
+                        ? 'Kitsu username'
+                        : 'MangaUpdates username'
+                    }
                     sx={{ mb: 1 }}
                   />
                   <TextField
                     margin="dense"
-                    label="Password / Session Token"
+                    label="Password"
                     type="password"
                     fullWidth
                     value={trackerApiKey2}
                     onChange={(e) => setTrackerApiKey2(e.target.value)}
-                    placeholder="MangaUpdates password or session token"
+                    placeholder={
+                      editingTracker.name === 'Kitsu'
+                        ? 'Kitsu password'
+                        : 'MangaUpdates password or session token'
+                    }
                     sx={{ mb: 1 }}
                   />
                 </>

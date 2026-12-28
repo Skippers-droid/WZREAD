@@ -8,6 +8,7 @@ import {
   Slider,
   Tooltip,
   Button,
+  TextField,
   useTheme,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
@@ -44,6 +45,12 @@ export interface ComicDisplaySettings {
   oneScreenScroll: boolean;
   autoScroll: boolean;
   autoScrollSpeed: number;
+  translateEnabled: boolean;
+  translateApiUrl: string;
+  translateApiKey: string;
+  translateModel: string;
+  translateDetectorUrl: string;
+  translateDepth: number;
 }
 
 export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
@@ -52,6 +59,12 @@ export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
   oneScreenScroll: false,
   autoScroll: false,
   autoScrollSpeed: 60,
+  translateEnabled: false,
+  translateApiUrl: '',
+  translateApiKey: '',
+  translateModel: '',
+  translateDetectorUrl: '',
+  translateDepth: 2,
 };
 
 export function buildComicFilter(settings?: ComicDisplaySettings | null): string {
@@ -524,6 +537,99 @@ export function ReadingDrawer({
                     </Button>
                   ))}
                 </Box>
+
+                <Divider sx={{ mt: 3, mb: 2 }} />
+                <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+                  Auto Translate
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                    Detect and translate comic text in real time while scrolling
+                  </Typography>
+                  <Switch
+                    checked={comicDisplaySettings?.translateEnabled ?? false}
+                    onChange={(e) =>
+                      onComicDisplaySettingsChange?.({
+                        ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                        translateEnabled: e.target.checked,
+                      })
+                    }
+                  />
+                </Box>
+                {(comicDisplaySettings?.translateEnabled ?? false) && (
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    <TextField
+                      label="API URL"
+                      size="small"
+                      fullWidth
+                      placeholder="https://api.openai.com/v1"
+                      value={comicDisplaySettings?.translateApiUrl ?? ''}
+                      onChange={(e) =>
+                        onComicDisplaySettingsChange?.({
+                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                          translateApiUrl: e.target.value,
+                        })
+                      }
+                    />
+                    <TextField
+                      label="API Key"
+                      size="small"
+                      fullWidth
+                      type="password"
+                      value={comicDisplaySettings?.translateApiKey ?? ''}
+                      onChange={(e) =>
+                        onComicDisplaySettingsChange?.({
+                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                          translateApiKey: e.target.value,
+                        })
+                      }
+                    />
+                    <TextField
+                      label="Model"
+                      size="small"
+                      fullWidth
+                      placeholder="gpt-4o-mini"
+                      value={comicDisplaySettings?.translateModel ?? ''}
+                      onChange={(e) =>
+                        onComicDisplaySettingsChange?.({
+                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                          translateModel: e.target.value,
+                        })
+                      }
+                    />
+                    <TextField
+                      label="ONNX Detector URL (optional)"
+                      size="small"
+                      fullWidth
+                      placeholder="https://.../comic-bubble-detector.onnx"
+                      helperText="Leave empty to use the bundled ONNX bubble detector (WebGPU with WASM fallback). Runs fully offline; the vision API is only used as a fallback if it fails."
+                      value={comicDisplaySettings?.translateDetectorUrl ?? ''}
+                      onChange={(e) =>
+                        onComicDisplaySettingsChange?.({
+                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                          translateDetectorUrl: e.target.value,
+                        })
+                      }
+                    />
+                    <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
+                      Translate depth: {comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth} image(s) ahead
+                    </Typography>
+                    <Slider
+                      value={comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth}
+                      onChange={(_, v) =>
+                        onComicDisplaySettingsChange?.({
+                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                          translateDepth: v as number,
+                        })
+                      }
+                      min={0}
+                      max={10}
+                      step={1}
+                      marks
+                      sx={{ width: '100%', color: theme.palette.text.secondary }}
+                    />
+                  </Box>
+                )}
 
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 2 }}>
                   <Box>

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { socket } from '~/api/socket';
 
 export interface SyncStatus {
   device_id: string;
@@ -10,7 +11,8 @@ export interface SyncStatus {
 }
 
 export async function fetchSyncStatus(): Promise<SyncStatus> {
-  return await invoke<SyncStatus>('sync_status');
+  const result = await socket.request<SyncStatus>('sync.status').catch(() => null);
+  return result ?? (await invoke<SyncStatus>('sync_status'));
 }
 
 export async function startSyncHost(port?: number): Promise<{ port: number; device_id: string }> {
