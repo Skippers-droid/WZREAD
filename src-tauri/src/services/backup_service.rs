@@ -1,12 +1,13 @@
 use crate::db::{DbConn, DbPool};
 use crate::models::*;
 use crate::services::store::is_sensitive_key;
-use crate::services::{ComicService, SettingsService, SourceService, TrackerService};
-use crate::tracker_api::{fetch_mangabaka_library, MANGAKA_BASE_URL};
+use crate::services::{ComicService, SettingsService, SourceService};
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use rusqlite::params;
 use serde_json::{json, Map, Value};
+use crate::sync::tracker::api::{fetch_mangabaka_library, MANGAKA_BASE_URL};
+use crate::sync::tracker::TrackerService;
 
 pub fn backup_category_wanted(include: Option<&[String]>, category: &str) -> bool {
     match include {
@@ -520,7 +521,7 @@ impl BackupService {
         let api_key = {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             let tracker =
-                TrackerService::get_mangabaka_tracker_config(&conn).map_err(|e| e.to_string())?;
+                TrackerService::get_mangabaka_tracker_config(conn.conn()).map_err(|e| e.to_string())?;
             let tracker =
                 tracker.ok_or_else(|| "MangaBaka tracker is not configured".to_string())?;
             let api_key = tracker

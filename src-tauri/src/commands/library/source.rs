@@ -4,13 +4,10 @@ use crate::extension::bus::ExtensionBus;
 use crate::extension::provider::TACHIYOMI_PREFIX;
 use crate::extension::ExtensionHandler;
 use crate::services::SourceService;
-use crate::services::SettingsService;
-use crate::suwayomi::index;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::Arc;
-use std::time::Instant;
 use tauri::State;
-use tracing::{debug, error, info, trace, warn};
+use tracing::{debug, error, info, warn};
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_sources(pool: State<'_, DbPool>) -> Result<Value, String> {
@@ -70,72 +67,81 @@ pub(crate) async fn save_source_with(
         }
     };
 
-    let mut conn = DbConn::get(pool).map_err(|e| {
-        error!("Failed to get DB connection: {}", e);
-        e.to_string()
-    })?;
+    let is_cjs = is_cjs_link(&final_source_link);
+    let sidecar = if is_cjs {
+        None
+    } else {
+        Some(crate::suwayomi::client().await.ok_or_else(|| {
+            "Start Suwayomi in Settings".to_string()
+        })?)
+    };
 
-    let source = SourceService::save_source(&conn, &source_name, &final_source_link, is_active)
-        .map_err(|e| {
-            error!("Failed to save source: {}", e);
+    let final_source_link = match &sidecar {
+        Some(client) => match client.add_store(&final_source_link).await {
+            Ok(url) => url,
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.to_ascii_lowercase().contains("already") {
+                    final_source_link
+                } else {
+                    return Err(msg);
+                }
+            }
+        },
+        None => final_source_link,
+    };
+
+    debug!(
+        "Source link resolved: {}",
+        redact_url(&final_source_link)
+    );
+
+    let source = {
+        let conn = DbConn::get(pool).map_err(|e| {
+            error!("Failed to get DB connection: {}", e);
             e.to_string()
         })?;
+        SourceService::save_source(&conn, &source_name, &final_source_link, is_active).map_err(
+            |e| {
+                error!("Failed to save source: {}", e);
+                e.to_string()
+            },
+        )?
+    };
 
     info!("Source saved with ID: {}", source.id);
 
-    let sanitized_url = redact_url(&final_source_link);
-    debug!(
-        "Source {}: resolving provider for link {}",
-        source.id, sanitized_url
-    );
-
-    let is_suwayomi = is_suwayomi_index_url(&final_source_link);
-    trace!(
-        "Source {}: is_suwayomi_index_url={} for link {}",
-        source.id,
-        is_suwayomi,
-        sanitized_url
-    );
-
-    if is_suwayomi {
-        info!("Source {}: routing to Suwayomi index", source.id);
-        index::set_index_url(&final_source_link);
-        let _ = SettingsService::set_setting(
-            &conn,
-            crate::commands::events::keiyoushi_event::INDEX_SETTING,
-            &Value::String(final_source_link.clone()),
-        );
-        match index::load().await {
-            Ok(store_index) => {
-                let ext_count = store_index.extensions.len();
-                debug!(
-                    "Source {}: Suwayomi index loaded with {} extensions",
-                    source.id, ext_count
-                );
-                let extensions_list: Vec<crate::models::ExtensionListItem> = store_index
-                    .extensions
+    if let Some(client) = &sidecar {
+        if let Err(e) = client.refresh_extensions().await {
+            warn!(
+                "Source {}: failed to refresh sidecar extensions: {}",
+                source.id, e
+            );
+        }
+        match client.list_extensions(&final_source_link).await {
+            Ok(entries) => {
+                let extensions_list: Vec<crate::models::ExtensionListItem> = entries
                     .iter()
                     .map(|ext| crate::models::ExtensionListItem {
                         name: ext.name.clone(),
                         id: format!("{}{}", TACHIYOMI_PREFIX, ext.pkg_name),
                         version: ext.version_name.clone(),
-                        description: ext.content_warning.clone(),
+                        description: String::new(),
                         author: String::new(),
-                        cover: if ext.icon.is_empty() {
-                            None
-                        } else {
-                            Some(ext.icon.clone())
-                        },
+                        cover: ext.icon_url.clone(),
                         is_active: false,
                         is_loaded: false,
                         download_status: "not_downloaded".to_string(),
                         source_name: source.source_name.clone(),
-                        source_id: None,
+                        source_id: Some(source.id),
                         kind: "comic".to_string(),
-                        extension_type: "keiyoushi".to_string(),
+                        extension_type: "suwayomi".to_string(),
                     })
                     .collect();
-
+                let mut conn = DbConn::get(pool).map_err(|e| {
+                    error!("Failed to get DB connection: {}", e);
+                    e.to_string()
+                })?;
                 if let Err(e) =
                     SourceService::save_loaded_extensions(&mut conn, source.id, &extensions_list)
                 {
@@ -144,20 +150,18 @@ pub(crate) async fn save_source_with(
                         source.id, e
                     );
                 } else {
-                    info!("Suwayomi index extensions saved for source: {}", source.id);
+                    info!("Suwayomi store extensions saved for source: {}", source.id);
                 }
             }
             Err(e) => {
                 warn!(
-                    "Source {}: could not parse index as Suwayomi store index ({}). Source saved without extensions.",
+                    "Source {}: could not list extensions from the sidecar store ({}). Source saved without extensions.",
                     source.id, e
                 );
-                debug!("Source {}: full index load error: {:?}", source.id, e);
             }
         }
     } else {
         let handler = ExtensionHandler::new(final_source_link.clone(), pool.clone(), bus.clone());
-        let start = Instant::now();
         match handler.get_source_extensions().await {
             Ok(extensions_result) => {
                 if let Some(extensions) = extensions_result
@@ -165,15 +169,18 @@ pub(crate) async fn save_source_with(
                     .and_then(|v| v.as_array())
                 {
                     debug!(
-                        "Source {}: WZRead manifest loaded in {:?} with {} extensions",
+                        "Source {}: WZRead manifest loaded with {} extensions",
                         source.id,
-                        start.elapsed(),
                         extensions.len()
                     );
                     match serde_json::from_value::<Vec<crate::models::ExtensionListItem>>(
                         serde_json::to_value(extensions).unwrap_or(serde_json::Value::Null),
                     ) {
                         Ok(extensions_list) => {
+                            let mut conn = DbConn::get(pool).map_err(|e| {
+                                error!("Failed to get DB connection: {}", e);
+                                e.to_string()
+                            })?;
                             if let Err(e) = SourceService::save_loaded_extensions(
                                 &mut conn,
                                 source.id,
@@ -245,6 +252,34 @@ pub async fn set_active_source(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn delete_source(pool: State<'_, DbPool>, id: i64) -> Result<(), String> {
     info!("Deleting source ID: {}", id);
+
+    let source_link = {
+        let conn = DbConn::get(&pool).map_err(|e| {
+            error!("Failed to get DB connection: {}", e);
+            e.to_string()
+        })?;
+        SourceService::get_all_sources(&conn)
+            .map_err(|e| {
+                error!("Failed to get sources: {}", e);
+                e.to_string()
+            })?
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("Source ID {} not found", id))?
+            .source_link
+    };
+
+    if !is_cjs_link(&source_link) {
+        if let Some(client) = crate::suwayomi::client().await {
+            if let Err(e) = client.remove_store(&source_link).await {
+                warn!(
+                    "Failed to remove sidecar store for {}: {}",
+                    redact_url(&source_link),
+                    e
+                );
+            }
+        }
+    }
 
     let conn = DbConn::get(&pool).map_err(|e| {
         error!("Failed to get DB connection: {}", e);
@@ -457,62 +492,83 @@ pub(crate) async fn get_source_extensions_with(
     pool: &DbPool,
     bus: &Arc<ExtensionBus>,
 ) -> Result<Value, String> {
-    let conn = DbConn::get(pool).map_err(|e| {
-        error!("Failed to get DB connection: {}", e);
-        e.to_string()
-    })?;
-
-    let source = SourceService::get_active_source(&conn)
-        .map_err(|e| {
-            error!("Failed to get active source: {}", e);
+    let sources: Vec<crate::models::SourceWithExtensions> = {
+        let conn = DbConn::get(pool).map_err(|e| {
+            error!("Failed to get DB connection: {}", e);
+            e.to_string()
+        })?;
+        SourceService::get_all_sources(&conn).map_err(|e| {
+            error!("Failed to get sources: {}", e);
             e.to_string()
         })?
-        .ok_or_else(|| {
-            error!("No active source found");
-            "No active source found".to_string()
-        })?;
+    };
 
-    let handler = ExtensionHandler::new(source.source_link, pool.clone(), bus.clone());
-    let mut result = handler.get_source_extensions().await.map_err(|e| {
-        error!("Failed to get source extensions: {}", e);
-        e.to_string()
-    })?;
+    let mut result = match sources
+        .iter()
+        .find(|s| s.is_active && is_cjs_link(&s.source_link))
+    {
+        Some(source) => {
+            let handler =
+                ExtensionHandler::new(source.source_link.clone(), pool.clone(), bus.clone());
+            handler.get_source_extensions().await.map_err(|e| {
+                error!("Failed to get source extensions: {}", e);
+                e.to_string()
+            })?
+        }
+        None => json!({
+            "success": true,
+            "extensions": [],
+            "anime": [],
+            "comic": [],
+            "novel": [],
+        }),
+    };
 
-    // Merge Keiyoushi extensions from all sources (multiple manifests support)
-    if let Ok(store) = crate::suwayomi::index::load().await {
-        // Convert store extensions to the same format used by get_source_extensions()
-        let mut keiyoushi_ext: Vec<crate::models::ExtensionListItem> = store
-            .extensions
-            .iter()
-            .map(|e| crate::models::ExtensionListItem {
-                name: e.name.clone(),
-                id: format!("{}{}", crate::extension::provider::TACHIYOMI_PREFIX, e.pkg_name),
-                version: e.version_name.clone(),
-                description: e.content_warning.clone(),
-                author: String::new(),
-                cover: if e.icon.is_empty() {
-                    None
-                } else {
-                    Some(e.icon.clone())
-                },
-                is_active: false,
-                is_loaded: false,
-                download_status: "not_downloaded".to_string(),
-                source_name: String::new(),
-                source_id: None,
-                kind: "comic".to_string(),
-                extension_type: "keiyoushi".to_string(),
-            })
-            .collect();
-        // Append, avoiding duplicates by id
-        if let Some(obj) = result.as_object_mut() {
-            if let Some(arr) = obj.get_mut("extensions").and_then(|v| v.as_array_mut()) {
-                for ext in keiyoushi_ext.drain(..) {
-                    let ext_id = ext.id.clone();
-                    if !arr.iter().any(|v| v.get("id").and_then(|i| i.as_str()) == Some(&ext_id)) {
-                        arr.push(serde_json::to_value(ext).unwrap_or_default());
-                    }
+    if let Some(arr) = result.get_mut("extensions").and_then(|v| v.as_array_mut()) {
+        for source in sources.iter().filter(|s| !is_cjs_link(&s.source_link)) {
+            let Some(client) = crate::suwayomi::client().await else {
+                warn!(
+                    "Suwayomi sidecar is not running — skipping store catalog for source {}",
+                    source.source_name
+                );
+                break;
+            };
+            let entries = match client.list_extensions(&source.source_link).await {
+                Ok(entries) => entries,
+                Err(e) => {
+                    warn!(
+                        "Failed to list extensions for source {}: {}",
+                        source.source_name, e
+                    );
+                    continue;
                 }
+            };
+            for ext in entries {
+                let id = format!("{}{}", TACHIYOMI_PREFIX, ext.pkg_name);
+                if arr
+                    .iter()
+                    .any(|v| v.get("id").and_then(|i| i.as_str()) == Some(&id))
+                {
+                    continue;
+                }
+                arr.push(
+                    serde_json::to_value(crate::models::ExtensionListItem {
+                        name: ext.name.clone(),
+                        id,
+                        version: ext.version_name.clone(),
+                        description: String::new(),
+                        author: String::new(),
+                        cover: ext.icon_url.clone(),
+                        is_active: false,
+                        is_loaded: false,
+                        download_status: "not_downloaded".to_string(),
+                        source_name: source.source_name.clone(),
+                        source_id: Some(source.id),
+                        kind: "comic".to_string(),
+                        extension_type: "suwayomi".to_string(),
+                    })
+                    .unwrap_or_default(),
+                );
             }
         }
     }
@@ -566,10 +622,6 @@ pub async fn uninstall_extension(
     Ok(())
 }
 
-pub(crate) fn is_suwayomi_index_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.ends_with("index.json")
-        || lower.contains("/index.json")
-        || lower.contains("keiyoushi")
-        || lower.contains("mihon")
+pub(crate) fn is_cjs_link(url: &str) -> bool {
+    url.to_ascii_lowercase().contains("mf.json")
 }

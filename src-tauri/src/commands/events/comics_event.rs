@@ -294,42 +294,14 @@ pub(crate) async fn dispatch(
             ComicService::reorder_tags(&mut conn_mut, input).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
-        "get_latest_updates" => {
-            let comics = {
-                let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-                ComicService::get_latest_updates(&conn).map_err(|e| e.to_string())?
-            };
-            Ok(Value::Array(comics.iter().map(build_comic_data).collect()))
-        }
-        "get_created_tags" => {
-            let tags = {
-                let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-                ComicService::get_all_tags(&conn).map_err(|e| e.to_string())?
-            };
-            let tags_value: Vec<Value> = tags
-                .into_iter()
-                .map(|tag| {
-                    serde_json::json!({
-                        "id": tag.id,
-                        "name": tag.name,
-                        "color": tag.color,
-                        "sort_order": tag.sort_order,
-                        "created_at": tag.created_at,
-                    })
-                })
-                .collect();
-            if let Some(app) = get_app_handle() {
-                let _ = app.emit(
-                    "app:event",
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "method": "created_tags",
-                        "params": tags_value.clone()
-                    }),
-                );
-            }
-            Ok(Value::Array(tags_value))
-        }
         _ => Err(format!("Unknown comics operation: {}", operation)),
     }
+}
+
+pub(crate) async fn latest_updates_value(pool: &DbPool) -> Result<Value, String> {
+    let comics = {
+        let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+        ComicService::get_latest_updates(&conn).map_err(|e| e.to_string())?
+    };
+    Ok(Value::Array(comics.iter().map(build_comic_data).collect()))
 }

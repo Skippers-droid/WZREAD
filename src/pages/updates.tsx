@@ -8,12 +8,12 @@ import {
   CircularProgress,
   Card,
   CardActionArea,
-  CardMedia,
   Chip,
   useTheme,
   Tabs,
   Tab,
 } from '@mui/material';
+import { CoverImage } from '~/components/theme/components/global/coverImage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listen } from '@tauri-apps/api/event';
 import { fetchLatestUpdates, fetchTrackedComics } from '~/components';
@@ -53,17 +53,9 @@ function UpdatesList({ items, navigate }: { items: any[]; navigate: (path: strin
             onClick={() => navigate(`/details/${comic.extension_id}/${comic.ext_id}`)}
           >
             <CardActionArea sx={{ display: 'flex', alignItems: 'stretch', justifyContent: 'flex-start' }}>
-              {comic.cover ? (
-                <CardMedia
-                  component="img"
-                  image={comic.cover}
-                  referrerPolicy="no-referrer"
-                  alt={comic.title}
-                  sx={{ width: 64, height: '100%', minHeight: 88, alignSelf: 'stretch', objectFit: 'cover', flexShrink: 0 }}
-                />
-              ) : (
-                <Box sx={{ width: 64, height: '100%', minHeight: 88, alignSelf: 'stretch', flexShrink: 0 }} />
-              )}
+              <Box sx={{ width: 64, alignSelf: 'stretch', flexShrink: 0, minWidth: 0 }}>
+                <CoverImage src={comic.cover} title={comic.title} height="100%" />
+              </Box>
               <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
                 <Typography variant="subtitle1" noWrap sx={{ color: theme.palette.text.primary, fontWeight: 'bold' }}>
                   {comic.title}

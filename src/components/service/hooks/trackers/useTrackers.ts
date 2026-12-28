@@ -1,4 +1,5 @@
 import { invokeEvent } from '../events/useAppEvents';
+import { socketRequest } from '~/api/socket';
 import { fetchAllSettings } from '../settings/useSettings';
 import { useQuery } from '@tanstack/react-query';
 import type { TrackerConfig, TrackerStatus } from '~/components/types/api';
@@ -63,7 +64,7 @@ export function mangaUpdatesLogin(username: string, password: string): Promise<a
 }
 
 export function fetchTrackedComics(): Promise<any[]> {
-  return invokeEvent<any[]>('get_tracked_comics', null);
+  return socketRequest<any[]>('tracked.comics').then((result) => result ?? []);
 }
 
 export function useTrackerStatus() {

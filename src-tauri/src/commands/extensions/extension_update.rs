@@ -61,83 +61,36 @@ async fn check_tachiyomi_updates(
     source_link: &str,
     _source_name: &str,
 ) -> anyhow::Result<()> {
-    let conn = DbConn::get(pool)?;
-    let loaded = SourceService::get_loaded_extensions(&conn, source_id)?;
+    if crate::commands::source::is_cjs_link(source_link) {
+        return Ok(());
+    }
 
-    for ext in loaded {
-        let ext_id = &ext.extension_name;
+    let client = crate::suwayomi::client()
+        .await
+        .ok_or_else(|| anyhow::anyhow!("Start Suwayomi in Settings"))?;
 
-        let pkg = if ext_id.starts_with("tachiyomi:") {
-            ext_id.trim_start_matches("tachiyomi:").to_string()
-        } else if ext_id.starts_with("eu.kanade.tachiyomi.extension.") {
-            ext_id.clone()
-        } else {
-            continue;
-        };
+    client.refresh_extensions().await?;
 
-        let stored_version_code: String = ext.version.clone().unwrap_or_default();
-
-        let index_url = format!("{}/index.json", source_link.trim_end_matches('/'));
-        let resp = reqwest::Client::new()
-            .get(&index_url)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await;
-
-        let Ok(resp) = resp else {
-            continue;
-        };
-        if !resp.status().is_success() {
+    for entry in client.list_extensions(source_link).await? {
+        if !entry.is_installed || !entry.has_update {
             continue;
         }
 
-        let Ok(body) = resp.text().await else {
-            continue;
-        };
-        let manifest: Value = match serde_json::from_str(&body) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
+        tracing::info!("Suwayomi update available for {}", entry.pkg_name);
 
-        let extensions = match manifest
-            .pointer("/extensionList/extensions")
-            .and_then(|v| v.as_array())
+        if let Err(e) = crate::commands::extension::install_external_package(
+            pool,
+            &entry.pkg_name,
+            Some(source_id).map(|id| id.to_string()).as_deref(),
+            true,
+        )
+        .await
         {
-            Some(arr) => arr,
-            None => continue,
-        };
-
-        for ext_entry in extensions {
-            let pkg_name = ext_entry
-                .get("packageName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if pkg_name != pkg {
-                continue;
-            }
-
-            let remote_version_code: String = ext_entry
-                .get("versionCode")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            if !remote_version_code.is_empty() && remote_version_code != stored_version_code {
-                tracing::info!(
-                    "Tachiyomi update available for {}: {} -> {}",
-                    ext_id,
-                    stored_version_code,
-                    remote_version_code
-                );
-
-                let _ = crate::commands::extension::install_keiyoushi_extension(
-                    pool,
-                    &pkg,
-                    Some(source_id).map(|id| id.to_string()).as_deref(),
-                )
-                .await;
-            }
-            break;
+            tracing::warn!(
+                "Suwayomi update for {} failed: {}",
+                entry.pkg_name,
+                e
+            );
         }
     }
 

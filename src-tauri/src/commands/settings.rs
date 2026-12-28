@@ -3,7 +3,7 @@ use crate::db::DbPool;
 use crate::models::UserSettings;
 use crate::services::ComicService;
 use crate::services::{SettingsService, SourceService};
-use crate::tracker_api::TrackerConfig;
+use crate::sync::tracker::TrackerConfig;
 use serde_json::{json, Value};
 use tauri::State;
 
@@ -79,27 +79,41 @@ fn strip_source_extension_fields(sources_value: &mut Value) {
 }
 
 pub fn build_tracker_status(conn: &DbConn) -> Result<Value, String> {
-    let mangabaka = crate::services::TrackerService::get_mangabaka_tracker_config(conn)
+    let sqlite = conn.conn();
+    let mangabaka = crate::sync::tracker::TrackerService::get_mangabaka_tracker_config(sqlite)
         .map_err(|e| e.to_string())?;
-    let mangaupdates = crate::services::TrackerService::get_mangaupdates_tracker_config(conn)
-        .map_err(|e| e.to_string())?;
-    let mangabaka_configured = crate::services::TrackerService::is_mangabaka_configured(&mangabaka);
+    let mangaupdates =
+        crate::sync::tracker::TrackerService::get_mangaupdates_tracker_config(sqlite)
+            .map_err(|e| e.to_string())?;
+    let kitsu =
+        crate::sync::tracker::TrackerService::get_kitsu_tracker_config(sqlite)
+            .map_err(|e| e.to_string())?;
+    let mangabaka_configured =
+        crate::sync::tracker::TrackerService::is_mangabaka_configured(&mangabaka);
     let mangaupdates_configured =
-        crate::services::TrackerService::is_mangaupdates_configured(&mangaupdates);
+        crate::sync::tracker::TrackerService::is_mangaupdates_configured(&mangaupdates);
+    let kitsu_configured = crate::sync::tracker::TrackerService::is_kitsu_configured(&kitsu);
     let infos = vec![
         serde_json::json!({
             "name": "MangaBaka",
-            "base_url": crate::tracker_api::MANGAKA_BASE_URL,
-            "my_path": crate::tracker_api::MANGAKA_MY_PATH,
+            "base_url": crate::sync::tracker::api::MANGAKA_BASE_URL,
+            "my_path": crate::sync::tracker::api::MANGAKA_MY_PATH,
             "configured": mangabaka_configured,
             "tracker": mangabaka,
         }),
         serde_json::json!({
             "name": "MangaUpdates",
-            "base_url": crate::tracker_api::MANGAUPDATES_BASE_URL,
+            "base_url": crate::sync::tracker::mangaupdates::MANGAUPDATES_BASE_URL,
             "my_path": "",
             "configured": mangaupdates_configured,
             "tracker": mangaupdates,
+        }),
+        serde_json::json!({
+            "name": "Kitsu",
+            "base_url": crate::sync::tracker::kitsu::KITSU_BASE_URL,
+            "my_path": "",
+            "configured": kitsu_configured,
+            "tracker": kitsu,
         }),
     ];
     Ok(serde_json::json!({ "trackers": infos }))
@@ -190,6 +204,23 @@ pub(crate) fn get_settings_section(
                     .unwrap_or(Value::Null);
             obj.insert("novel_reading_setting".to_string(), novel_reading);
             obj.insert("comic_reading_setting".to_string(), comic_reading);
+            if wants("tags") {
+                let tags = crate::services::ComicService::get_all_tags(&conn)
+                    .map_err(|e| e.to_string())?;
+                let tag_list: Vec<Value> = tags
+                    .into_iter()
+                    .map(|tag| {
+                        serde_json::json!({
+                            "id": tag.id,
+                            "name": tag.name,
+                            "color": tag.color,
+                            "sort_order": tag.sort_order,
+                            "created_at": tag.created_at,
+                        })
+                    })
+                    .collect();
+                obj.insert("tags".to_string(), Value::Array(tag_list));
+            }
             Ok(map)
         }
         "sources" => {
@@ -276,24 +307,34 @@ pub async fn get_trackers(pool: State<'_, DbPool>) -> Result<Value, String> {
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_tracker(pool: State<'_, DbPool>, tracker: TrackerConfig) -> Result<Value, String> {
     let conn = DbConn::get(&pool).map_err(|e| e.to_string())?;
+    let sqlite = conn.conn();
 
     if tracker.name == "MangaUpdates" {
-        crate::services::TrackerService::save_mangaupdates_tracker_config(&conn, &tracker)
+        crate::sync::tracker::TrackerService::save_mangaupdates_tracker_config(sqlite, &tracker)
+            .map_err(|e| e.to_string())?;
+    } else if tracker.name == "Kitsu" {
+        crate::sync::tracker::TrackerService::save_kitsu_tracker_config(sqlite, &tracker)
             .map_err(|e| e.to_string())?;
     } else {
-        crate::services::TrackerService::save_mangabaka_tracker_config(&conn, &tracker)
+        crate::sync::tracker::TrackerService::save_mangabaka_tracker_config(sqlite, &tracker)
             .map_err(|e| e.to_string())?;
     }
 
     if let Some(api_key) = tracker.api_key.clone().filter(|k| !k.is_empty()) {
         if tracker.name == "MangaUpdates" {
             if let Some(password) = tracker.api_key_2.clone().filter(|k| !k.is_empty()) {
-                crate::mangaupdates_api::login(&api_key, &password)
+                crate::sync::tracker::mangaupdates::login(&api_key, &password)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        } else if tracker.name == "Kitsu" {
+            if let Some(password) = tracker.api_key_2.clone().filter(|k| !k.is_empty()) {
+                crate::sync::tracker::kitsu::login(&api_key, &password)
                     .await
                     .map_err(|e| e.to_string())?;
             }
         } else {
-            crate::tracker_api::verify_mangabaka_key(&api_key)
+            crate::sync::tracker::api::verify_mangabaka_key(&api_key)
                 .await
                 .map_err(|e| e.to_string())?;
         }
@@ -360,14 +401,26 @@ pub async fn finish_onboarding(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn start_suwayomi() -> Result<Value, String> {
-    crate::suwayomi::start();
-    Ok(serde_json::json!({ "success": true }))
+pub async fn suwayomi_status_ipc() -> Result<Value, String> {
+    Ok(crate::suwayomi::status().await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn suwayomi_status_ipc() -> Result<Value, String> {
-    Ok(crate::suwayomi::status().await)
+pub async fn server_info() -> Result<Value, String> {
+    server_info_impl().await
+}
+
+#[cfg(not(target_os = "android"))]
+async fn server_info_impl() -> Result<Value, String> {
+    Ok(match crate::server::info() {
+        Some((url, token)) => serde_json::json!({ "url": url, "token": token }),
+        None => Value::Null,
+    })
+}
+
+#[cfg(target_os = "android")]
+async fn server_info_impl() -> Result<Value, String> {
+    Ok(Value::Null)
 }
 
 #[tauri::command(rename_all = "snake_case")]

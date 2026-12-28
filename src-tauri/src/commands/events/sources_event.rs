@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::commands::events::{req_bool, req_i64, req_opt_str, req_str};
 use wzread_extension::models::normalize_extension_kind;
-use crate::extension::loader::{fetch_manifest, find_extension_in_manifest};
+use crate::extension::loader::{fetch_manifest, find_extension_in_manifest, unwrap_manifest_url};
 use crate::commands::source::{get_source_extensions_with, save_source_with};
 use crate::commands::events::req_i64_opt;
 use crate::db::{DbConn, DbPool};
@@ -18,25 +18,24 @@ pub(crate) async fn dispatch(
     bus: &Arc<ExtensionBus>,
 ) -> Result<Value, String> {
     match operation {
-        "get_sources" => {
-            let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-            let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
-            serde_json::to_value(sources).map_err(|e| e.to_string())
-        }
         "get_active_source" => {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             let source = SourceService::get_active_source(&conn).map_err(|e| e.to_string())?;
             serde_json::to_value(source).map_err(|e| e.to_string())
         }
         "save_source" => {
-            save_source_with(
+            let result = save_source_with(
                 pool,
                 bus,
                 req_str(payload, "source_name"),
                 req_opt_str(payload, "source_link"),
                 req_bool(payload, "is_active"),
             )
-            .await
+            .await;
+            if result.is_ok() {
+                crate::extension::ExtensionHandler::invalidate().await;
+            }
+            result
         }
         "set_active_source" => {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
@@ -49,12 +48,14 @@ pub(crate) async fn dispatch(
                     .unwrap_or(true),
             )
             .map_err(|e| e.to_string())?;
+            crate::extension::ExtensionHandler::invalidate().await;
             Ok(Value::Null)
         }
         "delete_source" => {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             SourceService::delete_source(&conn, req_i64(payload, "id"))
                 .map_err(|e| e.to_string())?;
+            crate::extension::ExtensionHandler::invalidate().await;
             Ok(Value::Null)
         }
         "get_source_extensions" => {
@@ -93,7 +94,7 @@ pub(crate) async fn dispatch(
                         "download_status": ext.download_status,
                         "source_id": source.id,
                         "source_name": source.source_name,
-                        "extension_type": if ext.extension_id.as_deref().unwrap_or("").starts_with("tachiyomi:") { "keiyoushi" } else { "wzextension" },
+                        "extension_type": if ext.extension_id.as_deref().unwrap_or("").starts_with("tachiyomi:") { "suwayomi" } else { "wzextension" },
                     }))
                 })
                 .collect();
@@ -107,12 +108,13 @@ pub(crate) async fn dispatch(
                 req_bool(payload, "is_active"),
             )
             .map_err(|e| e.to_string())?;
+            crate::extension::ExtensionHandler::invalidate().await;
             Ok(Value::Null)
         }
         "uninstall_extension" => {
             let extension_id = req_str(payload, "extension_id");
 
-            let pkg = crate::extension::provider::keiyoushi_package(&extension_id);
+            let pkg = crate::extension::provider::suwayomi_package(&extension_id);
             if let Some(pkg) = pkg.as_deref() {
                 if let Some(client) = crate::suwayomi::client().await {
                     let _ = client.uninstall(pkg).await;
@@ -123,6 +125,7 @@ pub(crate) async fn dispatch(
             let mut conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             SourceService::uninstall_extension(&mut conn, &extension_id)
                 .map_err(|e| e.to_string())?;
+            crate::extension::ExtensionHandler::invalidate().await;
             Ok(Value::Null)
         }
         "get_extension_by_id" => {
@@ -131,18 +134,7 @@ pub(crate) async fn dispatch(
                 return Err("extension_id is required".to_string());
             }
 
-            let pkg = crate::extension::provider::keiyoushi_package(&extension_id);
-            let mut cover = String::new();
-            if let Some(pkg) = pkg.as_deref() {
-                if let Ok(store) = crate::suwayomi::index::load().await {
-                    if let Some(entry) = store.find(pkg) {
-                        if !entry.icon.is_empty() {
-                            cover = entry.icon.clone();
-                        }
-                    }
-                }
-            }
-
+            let pkg = crate::extension::provider::suwayomi_package(&extension_id);
             let normalized_target = extension_id.trim_start_matches("tachiyomi:").to_lowercase();
 
             let stored = {
@@ -166,32 +158,39 @@ pub(crate) async fn dispatch(
 
             if let Some((ext, source)) = stored {
                 let mut author = String::new();
-                let mut effective_cover = cover.clone();
+                let mut effective_cover = String::new();
                 let mut description = ext.extension_description.clone().unwrap_or_default();
                 let mut kind = "comic".to_string();
 
-                if pkg.is_none() {
-                    if let Ok(manifest) = fetch_manifest(&source.source_link).await {
-                        if let Some(entry) = find_extension_in_manifest(
-                            &manifest,
-                            ext.extension_id.as_deref().unwrap_or(""),
-                        )
-                        .or_else(|| {
-                            find_extension_in_manifest(&manifest, &ext.extension_name)
-                        }) {
-                            if description.is_empty() {
-                                description = entry.description.clone().unwrap_or_default();
+                if let Some(pkg) = pkg.as_deref() {
+                    if let Some(client) = crate::suwayomi::client().await {
+                        if let Ok(entries) = client.list_extensions(&source.source_link).await {
+                            if let Some(entry) = entries.iter().find(|e| e.pkg_name == pkg) {
+                                effective_cover = entry.icon_url.clone().unwrap_or_default();
                             }
-                            author = entry.author.clone().unwrap_or_default();
-                            if effective_cover.is_empty() {
-                                effective_cover = entry
-                                    .cover
-                                    .clone()
-                                    .or_else(|| entry.icon.clone())
-                                    .unwrap_or_default();
-                            }
-                            kind = normalize_extension_kind(entry.kind.as_deref());
                         }
+                    }
+                } else if let Ok(manifest) = fetch_manifest(&source.source_link).await {
+                    if let Some(entry) = find_extension_in_manifest(
+                        &manifest,
+                        ext.extension_id.as_deref().unwrap_or(""),
+                    )
+                    .or_else(|| {
+                        find_extension_in_manifest(&manifest, &ext.extension_name)
+                    }) {
+                        if description.is_empty() {
+                            description = entry.description.clone().unwrap_or_default();
+                        }
+                        author = entry.author.clone().unwrap_or_default();
+                        if effective_cover.is_empty() {
+                            effective_cover = entry
+                                .cover
+                                .as_deref()
+                                .map(unwrap_manifest_url)
+                                .or_else(|| entry.icon.as_deref().map(unwrap_manifest_url))
+                                .unwrap_or_default();
+                        }
+                        kind = normalize_extension_kind(entry.kind.as_deref());
                     }
                 }
 
@@ -208,7 +207,7 @@ pub(crate) async fn dispatch(
                     "source_id": source.id,
                     "source_name": source.source_name,
                     "source_link": source.source_link,
-                    "extension_type": if ext.extension_id.as_deref().unwrap_or("").starts_with("tachiyomi:") { "keiyoushi" } else { "wzextension" },
+                    "extension_type": if ext.extension_id.as_deref().unwrap_or("").starts_with("tachiyomi:") { "suwayomi" } else { "wzextension" },
                 }));
             }
 

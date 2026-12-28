@@ -2,15 +2,12 @@ pub mod backup_event;
 pub mod chapters_event;
 pub mod comics_event;
 pub mod extension_event;
-pub mod get_tags_event;
 pub mod history_event;
-pub mod keiyoushi_event;
 pub mod reading_history_event;
 pub mod save_comic_event;
 pub mod settings_event;
 pub mod sources_event;
 
-pub use get_tags_event::get_created_tags;
 pub use reading_history_event::get_reading_history_event;
 pub use reading_history_event::save_reading_history_event;
 pub use save_comic_event::emit_save_comic_event;
@@ -87,7 +84,7 @@ pub async fn events(
     dispatch_operation(&operation, &payload, &pool, &bus).await
 }
 
-async fn dispatch_operation(
+pub(crate) async fn dispatch_operation(
     operation: &str,
     payload: &Value,
     pool: &DbPool,
@@ -114,14 +111,6 @@ async fn dispatch_operation(
             subscribed.sort();
             Ok(json!({ "subscribed": subscribed }))
         }
-        "subscriptions" => {
-            let mut subscribed: Vec<String> = Vec::new();
-            if let Ok(guard) = subscribed_cell().lock() {
-                subscribed = guard.iter().cloned().collect();
-            }
-            subscribed.sort();
-            Ok(json!({ "subscriptions": subscribed }))
-        }
         "get_active_source"
         | "save_source"
         | "set_active_source"
@@ -135,23 +124,17 @@ async fn dispatch_operation(
         | "get_episode_streams"
         | "get_novel_chapter"
         | "get_chapter_data"
-        | "download_extension"
-        | "browse"
-        | "get_extension_download_status"
-        | "check_extension_updates"
-        | "update_extension" => extension_event::dispatch(&operation, &payload, &pool, &bus).await,
+        | "download_extension" => {
+            extension_event::dispatch(&operation, &payload, &pool, &bus).await
+        }
         "get_all_comics" | "save_comic" | "get_comic_details" | "delete_comic" | "save_tag"
-        | "delete_tag" | "reorder_tags" | "get_created_tags" | "get_latest_updates" => {
+        | "delete_tag" | "reorder_tags" => {
             comics_event::dispatch(&operation, &payload, &pool, &bus).await
         }
-        "get_cached_chapter_images"
-        | "download_chapter"
-        | "get_chapter_download_status"
-        | "delete_chapter_download" => {
+        "get_cached_chapter_images" | "delete_chapter_download" => {
             chapters_event::dispatch(&operation, &payload, &pool, &bus).await
         }
-        "reading_history"
-        | "get_reading_history"
+        "get_reading_history"
         | "get_reading_history_ext"
         | "get_last_read_ext"
         | "get_chapter_history_ext"
@@ -165,28 +148,14 @@ async fn dispatch_operation(
         | "save_settings"
         | "get_user_agent"
         | "save_user_agent"
-        | "get_setting"
         | "set_setting"
-        | "get_sources"
         | "get_trackers"
         | "set_tracker"
         | "verify_tracker"
         | "sync_tracked_comic"
-        | "get_tracked_comics"
         | "mangaupdates_search"
         | "mangaupdates_login"
-        | "set_sensitive_setting"
-        | "set_tts_settings"
-        | "set_reading_setting" => {
-            settings_event::dispatch(&operation, &payload, &pool, &bus).await
-        }
-        "keiyoushi_status"
-        | "keiyoushi_start"
-        | "keiyoushi_sources"
-        | "keiyoushi_extensions"
-        | "keiyoushi_installed"
-        | "keiyoushi_install"
-        | "keiyoushi_uninstall" => keiyoushi_event::dispatch(&operation, &payload, &pool).await,
+        | "set_tts_settings" => settings_event::dispatch(&operation, &payload, &pool, &bus).await,
         "get_backup_data"
         | "restore_backup"
         | "import_backup_manga"

@@ -337,6 +337,23 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
                 crate::suwayomi::set_runtime_enabled(suwayomi_enabled);
                 if suwayomi_enabled {
                     crate::suwayomi::start();
+                    tauri::async_runtime::spawn(async {
+                        for _ in 0..90 {
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                            if crate::suwayomi::is_running().await {
+                                if let Some(client) = crate::suwayomi::client().await {
+                                    match client.trigger_global_update().await {
+                                        Ok(_) => tracing::info!("Suwayomi global library update queued"),
+                                        Err(e) => {
+                                            tracing::warn!("Suwayomi global update failed: {}", e)
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                        tracing::warn!("Suwayomi never became ready; skipped global library update");
+                    });
                 } else {
                     tracing::info!("Suwayomi runtime disabled by setting — sidecar will not start");
                 }

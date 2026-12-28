@@ -1,5 +1,6 @@
 import { invokeEvent, invokeEventBatch } from '../events/useAppEvents';
-import { fetchAllSettings } from '../settings/useSettings';
+import { socketRequest } from '~/api/socket';
+import { fetchAllSettings, fetchSetting } from '../settings/useSettings';
 import type { Comic, SaveComicInput } from '~/components/types/api';
 
 export async function fetchComics(): Promise<any[]> {
@@ -78,7 +79,7 @@ export function deleteComic(comic_id: number): Promise<void> {
 }
 
 export function fetchLatestUpdates(): Promise<any[]> {
-  return invokeEvent<any[]>('get_latest_updates', null);
+  return socketRequest<any[]>('updates.latest').then((result) => result ?? []);
 }
 
 export interface DetailsBundle {
@@ -95,14 +96,13 @@ export async function fetchDetailsBundle(
   id: string,
 ): Promise<DetailsBundle> {
   const trackedKey = 'tracked_manga_' + extension_id + '_' + id;
-  const [settings, results] = await Promise.all([
+  const [settings, results, trackedInfo] = await Promise.all([
     fetchAllSettings().catch(() => null),
     invokeEventBatch<any[]>([
       { operation: 'get_trackers', payload: { section: 'trackers' } },
       { operation: 'get_reading_history_ext', payload: { extension_id, id } },
-      { operation: 'get_setting', payload: { key: trackedKey } },
-      { operation: 'get_created_tags', payload: {} },
     ]),
+    fetchSetting(trackedKey).catch(() => null),
   ]);
   const byOperation = new Map<string, any>();
   for (const result of results) {
@@ -116,7 +116,7 @@ export async function fetchDetailsBundle(
     sources: settings?.sources ?? [],
     readingHistory: byOperation.get('get_reading_history_ext')?.result ?? null,
     trackerStatus,
-    trackedInfo: byOperation.get('get_setting')?.result ?? null,
-    tags: byOperation.get('get_created_tags')?.result ?? [],
+    trackedInfo,
+    tags: settings?.tags ?? [],
   };
 }

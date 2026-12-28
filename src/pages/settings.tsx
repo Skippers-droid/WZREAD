@@ -8,7 +8,6 @@ import {
   Toolbar,
   CssBaseline,
   useTheme,
-  useMediaQuery,
   List,
   ListItem,
   ListItemButton,
@@ -52,7 +51,6 @@ const CATEGORIES: SettingsCategoryItem[] = [
 export function Settings() {
   const { t } = useTranslation();
   const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>('sources');
   const [mobileCategory, setMobileCategory] = useState<SettingsCategory | null>(null);
 
@@ -127,17 +125,15 @@ export function Settings() {
                     <ListItemIcon sx={{ minWidth: 0, mr: 1.5, color: theme.palette.text.secondary }}>
                       {cat.icon}
                     </ListItemIcon>
-                    {isMobile ? null : (
-                      <ListItemText
-                        primary={t(`settings.${cat.key}` as const)}
-                        primaryTypographyProps={{
-                          sx: {
-                            fontWeight: isActive ? 600 : 400,
-                            color: theme.palette.text.primary,
-                          },
-                        }}
-                      />
-                    )}
+                    <ListItemText
+                      primary={t(`settings.${cat.key}` as const)}
+                      primaryTypographyProps={{
+                        sx: {
+                          fontWeight: isActive ? 600 : 400,
+                          color: theme.palette.text.primary,
+                        },
+                      }}
+                    />
                     <ChevronRightIcon sx={{ color: theme.palette.text.disabled }} />
                   </ListItemButton>
                 );

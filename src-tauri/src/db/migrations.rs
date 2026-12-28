@@ -424,6 +424,23 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         tracing::info!("Created sync device id: {}", device_id);
     }
 
+    let migrated = conn
+        .execute(
+            "UPDATE loaded_extension SET extension_type = 'suwayomi' WHERE extension_type = 'keiyoushi'",
+            [],
+        )
+        .map_err(|e| {
+            tracing::warn!("Failed to migrate keiyoushi extension types: {}", e);
+            e
+        })
+        .unwrap_or(0);
+    if migrated > 0 {
+        tracing::info!(
+            "Migrated {} loaded_extension rows to the suwayomi extension type",
+            migrated
+        );
+    }
+
     tracing::info!("Database migrations completed");
 
     Ok(())

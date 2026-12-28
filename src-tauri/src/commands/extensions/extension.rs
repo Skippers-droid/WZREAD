@@ -6,7 +6,7 @@ use crate::extension::http_proxy::FetchError;
 use crate::extension::provider;
 use crate::extension::ExtensionHandler;
 use crate::services::SourceService;
-use crate::commands::source::is_suwayomi_index_url;
+use crate::commands::source::is_cjs_link;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::State;
@@ -599,8 +599,8 @@ pub(crate) async fn download_extension_with(
         extension_id, source_id, source_name
     );
 
-    if provider::is_tachiyomi(&extension_id) || provider::keiyoushi_package(&extension_id).is_some() {
-        let pkg = provider::keiyoushi_package(&extension_id)
+    if provider::is_tachiyomi(&extension_id) || provider::suwayomi_package(&extension_id).is_some() {
+        let pkg = provider::suwayomi_package(&extension_id)
             .unwrap_or_else(|| extension_id.trim_start_matches("tachiyomi:").to_string());
         let resolved_id = source_id
             .as_deref()
@@ -608,7 +608,7 @@ pub(crate) async fn download_extension_with(
             .map(|id| id.to_string())
             .or_else(|| resolve_source_id_by_name(pool, source_name.as_deref()));
 
-        return install_keiyoushi_extension(pool, &pkg, resolved_id.as_deref()).await;
+        return install_external_package(pool, &pkg, resolved_id.as_deref(), false).await;
     }
 
     let source = {
@@ -630,10 +630,10 @@ pub(crate) async fn download_extension_with(
         extension_id, source.source_name, source.source_link
     );
 
-    let source_type = if is_suwayomi_index_url(&source.source_link) {
-        "keiyoushi".to_string()
-    } else {
+    let source_type = if is_cjs_link(&source.source_link) {
         "wzextension".to_string()
+    } else {
+        "suwayomi".to_string()
     };
 
     let handler = ExtensionHandler::new(source.source_link.clone(), pool.clone(), bus.clone());
@@ -719,60 +719,24 @@ fn resolve_source_id_by_name(pool: &DbPool, source_name: Option<&str>) -> Option
         .map(|s| s.id.to_string())
 }
 
-pub(crate) async fn install_keiyoushi_extension(
+pub(crate) async fn install_external_package(
     pool: &DbPool,
     extension_id: &str,
     source_id: Option<&str>,
+    update: bool,
 ) -> Result<Value, String> {
-
-    crate::commands::events::keiyoushi_event::restore_index_url(pool);
-    if crate::suwayomi::index::index_url().is_none() {
-
-        if let Ok(conn) = DbConn::get(pool) {
-            if let Ok(sources) = SourceService::get_all_sources(&conn) {
-                for s in &sources {
-                    if is_suwayomi_index_url(&s.source_link) {
-                        crate::suwayomi::index::set_index_url(&s.source_link);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    let pkg_name = if provider::is_tachiyomi(extension_id) {
-        extension_id
-            .trim_start_matches("tachiyomi:")
-            .to_string()
-    } else {
-        extension_id.to_string()
-    };
-    info!("Installing Keiyoushi extension: {}", pkg_name);
-
-    let store = crate::suwayomi::index::load()
-        .await
-        .map_err(|e| format!("Failed to load Suwayomi index: {}", e))?;
-
-    let entry = store
-        .find(&pkg_name)
-        .ok_or_else(|| format!("Extension '{}' not found in Suwayomi index", pkg_name))?;
-
-    let jar = crate::suwayomi::index::fetch_bytes(
-        &entry.jar_url,
-        256 * 1024 * 1024,
-        &format!("extension jar for {}", entry.name),
-    )
-    .await
-    .map_err(|e| format!("Failed to download {} jar: {}", entry.name, e))?;
+    let pkg_name = provider::suwayomi_package(extension_id)
+        .unwrap_or_else(|| extension_id.trim_start_matches("tachiyomi:").to_string());
+    info!(
+        "Installing Suwayomi extension: {} (update: {})",
+        pkg_name, update
+    );
 
     let sidecar = crate::suwayomi::client()
         .await
-        .ok_or_else(|| "Suwayomi sidecar is not running — start it from Settings".to_string())?;
+        .ok_or_else(|| "Start Suwayomi in Settings".to_string())?;
 
-    let result = match sidecar
-        .install_external(jar, &format!("{}.jar", entry.pkg_name))
-        .await
-    {
+    let result = match sidecar.install(&pkg_name, update).await {
         Ok(v) => v,
         Err(e) => {
             let msg = e.to_string();
@@ -792,16 +756,72 @@ pub(crate) async fn install_keiyoushi_extension(
         .unwrap_or(true);
 
     let target_source_id: Option<i64> = source_id
-        .as_deref()
         .and_then(|id| id.parse::<i64>().ok())
         .or_else(|| {
             let conn = DbConn::get(pool).ok()?;
             let sources = SourceService::get_all_sources(&conn).ok()?;
-            sources.first().map(|s| s.id)
+            sources
+                .iter()
+                .find(|s| !is_cjs_link(&s.source_link))
+                .or_else(|| sources.first())
+                .map(|s| s.id)
         });
+
+    let entry = match target_source_id {
+        Some(sid) => {
+            let store_url = {
+                let conn = DbConn::get(pool).ok();
+                conn.and_then(|conn| {
+                    SourceService::get_all_sources(&conn)
+                        .ok()
+                        .and_then(|sources| {
+                            sources
+                                .into_iter()
+                                .find(|s| s.id == sid)
+                                .map(|s| s.source_link)
+                        })
+                })
+            };
+            match store_url {
+                Some(url) => sidecar
+                    .list_extensions(&url)
+                    .await
+                    .ok()
+                    .and_then(|entries| entries.into_iter().find(|e| e.pkg_name == pkg_name)),
+                None => None,
+            }
+        }
+        None => None,
+    };
+
+    let display_name = entry
+        .as_ref()
+        .map(|e| e.name.clone())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| pkg_name.clone());
+    let resolved_source_name = source_name_for(pool, &pkg_name).await;
 
     if let (Ok(mut conn), Some(sid)) = (DbConn::get(pool), target_source_id) {
         let existing = SourceService::get_loaded_extensions(&conn, sid).unwrap_or_default();
+        let new_id = format!("tachiyomi:{}", pkg_name);
+        let item = crate::models::ExtensionListItem {
+            name: display_name.clone(),
+            id: new_id.clone(),
+            source_id: Some(sid),
+            version: entry
+                .as_ref()
+                .map(|e| e.version_name.clone())
+                .unwrap_or_default(),
+            description: String::new(),
+            author: String::new(),
+            cover: entry.as_ref().and_then(|e| e.icon_url.clone()),
+            is_active: installed,
+            is_loaded: installed,
+            download_status: if installed { "completed" } else { "not_downloaded" }.to_string(),
+            source_name: resolved_source_name.clone(),
+            kind: "comic".to_string(),
+            extension_type: "suwayomi".to_string(),
+        };
         let mut merged: Vec<crate::models::ExtensionListItem> = existing
             .into_iter()
             .map(|e| crate::models::ExtensionListItem {
@@ -817,42 +837,13 @@ pub(crate) async fn install_keiyoushi_extension(
                 download_status: e.download_status.clone(),
                 source_name: String::new(),
                 kind: "comic".to_string(),
-                extension_type: "keiyoushi".to_string(),
+                extension_type: "suwayomi".to_string(),
             })
             .collect();
-        let new_id = format!("tachiyomi:{}", entry.pkg_name);
         if let Some(pos) = merged.iter().position(|e| e.id == new_id) {
-            merged[pos] = crate::models::ExtensionListItem {
-                name: entry.name.clone(),
-                id: new_id,
-                source_id: Some(sid),
-                version: entry.version_name.clone(),
-                description: entry.content_warning.clone(),
-                author: String::new(),
-                cover: if entry.icon.is_empty() { None } else { Some(entry.icon.clone()) },
-                is_active: installed,
-                is_loaded: installed,
-                download_status: if installed { "completed" } else { "not_downloaded" }.to_string(),
-                source_name: source_name_for(pool, &extension_id).await,
-                kind: "comic".to_string(),
-                extension_type: "keiyoushi".to_string(),
-            };
+            merged[pos] = item;
         } else {
-            merged.push(crate::models::ExtensionListItem {
-                name: entry.name.clone(),
-                id: new_id,
-                source_id: Some(sid),
-                version: entry.version_name.clone(),
-                description: entry.content_warning.clone(),
-                author: String::new(),
-                cover: if entry.icon.is_empty() { None } else { Some(entry.icon.clone()) },
-                is_active: installed,
-                is_loaded: installed,
-                download_status: if installed { "completed" } else { "not_downloaded" }.to_string(),
-                source_name: source_name_for(pool, &extension_id).await,
-                kind: "comic".to_string(),
-                extension_type: "keiyoushi".to_string(),
-            });
+            merged.push(item);
         }
 
         if let Err(e) = SourceService::save_loaded_extensions(&mut conn, sid, &merged) {
@@ -862,13 +853,13 @@ pub(crate) async fn install_keiyoushi_extension(
 
     Ok(json!({
         "success": installed,
-        "source_type": "keiyoushi",
+        "source_type": "suwayomi",
         "source_id": target_source_id,
-        "source_name": source_name_for(pool, &extension_id).await,
+        "source_name": resolved_source_name,
         "message": if installed {
-            format!("{} installed via Suwayomi", entry.name)
+            format!("{} installed via Suwayomi", display_name)
         } else {
-            format!("{} installed", entry.name)
+            format!("{} installed", display_name)
         }
     }))
 }

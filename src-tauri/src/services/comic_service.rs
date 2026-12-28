@@ -288,7 +288,21 @@ impl ComicService {
     }
 
     pub fn get_latest_updates(conn: &DbConn) -> Result<Vec<Comic>> {
-        let mut comics = Self::get_all_comics(conn)?;
+        let mut stmt = conn.conn().prepare(
+            "SELECT * FROM comics
+             WHERE favorite = 1
+               AND latest_chapter IS NOT NULL
+               AND latest_chapter_date IS NOT NULL
+               AND latest_chapter_date != ''",
+        )?;
+
+        let rows = stmt.query_map([], row_to_comic)?;
+
+        let mut comics = Vec::new();
+        for row in rows {
+            comics.push(row?);
+        }
+
         comics.sort_by(|a, b| {
             let key = |c: &Comic| {
                 c.latest_chapter_date

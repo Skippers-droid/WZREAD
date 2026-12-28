@@ -796,7 +796,7 @@ impl ExtensionHandler {
     }
 
     async fn sidecar_source_id_for_extension(&self, extension_id: &str) -> Result<String> {
-        let pkg = crate::extension::provider::keiyoushi_package(extension_id)
+        let pkg = crate::extension::provider::suwayomi_package(extension_id)
             .unwrap_or_else(|| extension_id.to_string());
         for attempt in 0..10 {
             let sources = crate::suwayomi::installed_sources().await?;

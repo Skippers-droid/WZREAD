@@ -28,6 +28,8 @@ export interface NovelReadingSettings {
   paragraphSpacing: number;
   preset: NovelPreset;
   readingRuler: boolean;
+  translateEnabled?: boolean;
+  translateFrom?: string;
 }
 
 export interface ComicReadingSettings {
@@ -49,7 +51,7 @@ export interface ComicDisplaySettings {
   translateApiUrl: string;
   translateApiKey: string;
   translateModel: string;
-  translateDetectorUrl: string;
+  translateFrom: string;
   translateDepth: number;
 }
 
@@ -63,9 +65,24 @@ export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
   translateApiUrl: '',
   translateApiKey: '',
   translateModel: '',
-  translateDetectorUrl: '',
+  translateFrom: '',
   translateDepth: 2,
 };
+
+export const TRANSLATE_SOURCE_LANGUAGES: Array<{ value: string; label: string }> = [
+  { value: '', label: 'Auto detect' },
+  { value: 'japanese', label: 'Japanese' },
+  { value: 'korean', label: 'Korean' },
+  { value: 'chinese', label: 'Chinese' },
+  { value: 'english', label: 'English' },
+  { value: 'spanish', label: 'Spanish' },
+  { value: 'french', label: 'French' },
+  { value: 'portuguese', label: 'Portuguese' },
+  { value: 'indonesian', label: 'Indonesian' },
+  { value: 'thai', label: 'Thai' },
+  { value: 'vietnamese', label: 'Vietnamese' },
+  { value: 'russian', label: 'Russian' },
+];
 
 export function buildComicFilter(settings?: ComicDisplaySettings | null): string {
   if (!settings) return 'none';
@@ -448,6 +465,36 @@ export function ReadingDrawer({
                         onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, readingRuler: e.target.checked })}
                       />
                     </Box>
+                    <Divider sx={{ mt: 2, mb: 1.5 }} />
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+                      Auto Translate
+                    </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                      <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                        Translate each paragraph automatically using the translation API
+                      </Typography>
+                      <Switch
+                        checked={novelSettings?.translateEnabled ?? false}
+                        onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateEnabled: e.target.checked })}
+                      />
+                    </Box>
+                    {(novelSettings?.translateEnabled ?? false) && (
+                      <TextField
+                        select
+                        label="Translate from"
+                        size="small"
+                        fullWidth
+                        SelectProps={{ native: true }}
+                        value={novelSettings?.translateFrom ?? ''}
+                        onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateFrom: e.target.value })}
+                      >
+                        {TRANSLATE_SOURCE_LANGUAGES.map((lang) => (
+                          <option key={lang.value} value={lang.value}>
+                            {lang.label}
+                          </option>
+                        ))}
+                      </TextField>
+                    )}
                   </>
                 )}
               </Box>
@@ -598,21 +645,27 @@ export function ReadingDrawer({
                       }
                     />
                     <TextField
-                      label="ONNX Detector URL (optional)"
+                      select
+                      label="Translate from"
                       size="small"
                       fullWidth
-                      placeholder="https://.../comic-bubble-detector.onnx"
-                      helperText="Leave empty to use the bundled ONNX bubble detector (WebGPU with WASM fallback). Runs fully offline; the vision API is only used as a fallback if it fails."
-                      value={comicDisplaySettings?.translateDetectorUrl ?? ''}
+                      SelectProps={{ native: true }}
+                      value={comicDisplaySettings?.translateFrom ?? ''}
                       onChange={(e) =>
                         onComicDisplaySettingsChange?.({
                           ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateDetectorUrl: e.target.value,
+                          translateFrom: e.target.value,
                         })
                       }
-                    />
+                    >
+                      {TRANSLATE_SOURCE_LANGUAGES.map((lang) => (
+                        <option key={lang.value} value={lang.value}>
+                          {lang.label}
+                        </option>
+                      ))}
+                    </TextField>
                     <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
-                      Translate depth: {comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth} image(s) ahead
+                      Depth of text translate: {comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth}
                     </Typography>
                     <Slider
                       value={comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth}
@@ -634,7 +687,7 @@ export function ReadingDrawer({
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 2 }}>
                   <Box>
                     <Typography variant="body1" sx={{ fontWeight: 600 }}>
-                      Scroll one screen
+                      Scroll on touch
                     </Typography>
                     <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
                       Click or tap the page to scroll down one screen

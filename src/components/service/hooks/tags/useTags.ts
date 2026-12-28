@@ -1,8 +1,9 @@
+import { fetchSettings } from '../settings/useSettings';
 import { invokeEvent } from '../events/useAppEvents';
 import type { Tag } from '~/components/types/api';
 
 export function fetchTags(): Promise<Tag[]> {
-  return invokeEvent<Tag[]>('get_created_tags', null);
+  return fetchSettings().then((settings) => (settings as any)?.tags ?? []);
 }
 
 export function saveTag(data: {

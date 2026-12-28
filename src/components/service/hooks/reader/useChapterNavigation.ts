@@ -1,4 +1,5 @@
-import { useCallback, useRef, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { readerScroller } from './scroller';
 
 interface UseChapterNavigationParams {
   contentCount: number;
@@ -40,8 +41,9 @@ export function useChapterNavigation({
       if (!isPagedMode) {
         targetElement.scrollIntoView({ behavior: 'instant', block: 'start' });
         if (currentOffset > 0) {
-          window.scrollTo({
-            top: window.scrollY + currentOffset,
+          const scroller = readerScroller();
+          scroller.scrollTo({
+            top: scroller.scrollTop + currentOffset,
             behavior: 'instant',
           });
         }
@@ -157,9 +159,12 @@ export function useChapterNavigation({
       });
     };
 
+    const scroller = readerScroller();
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
+      scroller.removeEventListener('scroll', handleScroll);
       window.removeEventListener('scroll', handleScroll);
       if (scrollTimeout) {
         cancelAnimationFrame(scrollTimeout);

@@ -1,4 +1,5 @@
 import { invokeEvent, invokeEventBatch } from '../events/useAppEvents';
+import { socketRequest } from '~/api/socket';
 import type { Comic, DownloadChapterInput } from '~/components/types/api';
 
 export interface ChapterBundle {
@@ -37,7 +38,7 @@ export function fetchCachedChapterImages(data: DownloadChapterInput): Promise<an
 }
 
 export function downloadChapter(data: DownloadChapterInput): Promise<any> {
-  return invokeEvent<any>('download_chapter', { input: data });
+  return socketRequest<any>('chapter.download', { input: data });
 }
 
 export interface DownloadedChapter {
@@ -50,8 +51,8 @@ export interface DownloadedChapter {
 
 export function fetchDownloadedChapters(
   comicTitle?: string,
-): Promise<{ success: boolean; comic_title: string; count: number; chapters: DownloadedChapter[] }> {
-  return invokeEvent('get_chapter_download_status', comicTitle ? { comic_title: comicTitle } : {});
+): Promise<{ success: boolean; comic_title: string; count: number; chapters: DownloadedChapter[] } | null> {
+  return socketRequest('chapter.downloads', comicTitle ? { comic_title: comicTitle } : {});
 }
 
 export function deleteChapterDownload(data: DownloadChapterInput): Promise<any> {

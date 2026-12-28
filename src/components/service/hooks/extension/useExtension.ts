@@ -1,5 +1,5 @@
 import { invokeEvent } from '../events/useAppEvents';
-import { socket } from '~/api/socket';
+import { socket, socketRequest } from '~/api/socket';
 import type { ChapterImagesResult, NovelChapterContent } from '~/components/types/api';
 
 export interface DownloadExtensionResponse {
@@ -117,7 +117,7 @@ export function browseExtensions(
   page?: number,
   kind?: string,
 ): Promise<any> {
-  return invokeEvent<any>('browse', {
+  return socketRequest<any>('extension.browse', {
       extension_id,
       query_type: query_type ?? null,
       queryType: query_type ?? null,
@@ -205,19 +205,27 @@ export function downloadExtension(
   source_name?: string,
 ): Promise<DownloadExtensionResponse> {
   return socket
-    .request<DownloadExtensionResponse>('extension.download', {
-      extension_id,
-      source_id: source_id ?? null,
-      source_name: source_name ?? null,
-    })
+    .request<DownloadExtensionResponse>(
+      'extension.download',
+      {
+        extension_id,
+        source_id: source_id ?? null,
+        source_name: source_name ?? null,
+      },
+      300000,
+    )
     .then(
       (result) =>
         result ??
-        invokeEvent<DownloadExtensionResponse>('download_extension', {
-          extension_id,
-          source_id,
-          source_name,
-        }),
+        invokeEvent<DownloadExtensionResponse>(
+          'download_extension',
+          {
+            extension_id,
+            source_id,
+            source_name,
+          },
+          300000,
+        ),
     );
 }
 

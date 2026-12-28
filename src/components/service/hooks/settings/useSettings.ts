@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { invokeEvent, invokeEventBatch } from '../events/useAppEvents';
-import { socket } from '~/api/socket';
+import { invokeEvent } from '../events/useAppEvents';
+import { socket, socketRequest } from '~/api/socket';
 import type { SectionSettingsResponse, UserSettings } from '~/components/types/api';
 
 async function wsRequest<T>(type: string, payload: any): Promise<T | null> {
@@ -54,15 +54,11 @@ export function saveUserAgent(user_agent: string): Promise<void> {
 }
 
 export function fetchSetting(key: string): Promise<any> {
-  return wsRequest<any>('settings.get', { key }).then((result) =>
-    result === null ? invokeEvent<any>('get_setting', { key }) : result,
-  );
+  return socketRequest<any>('settings.get', { key }).then((result) => result ?? null);
 }
 
 export function fetchSettingsBatch(keys: string[]): Promise<any[]> {
-  return invokeEventBatch<any[]>(
-    keys.map((key) => ({ operation: 'get_setting', payload: { key } }))
-  );
+  return Promise.all(keys.map((key) => fetchSetting(key)));
 }
 
 export function setSetting(key: string, value: any): Promise<void> {

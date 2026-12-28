@@ -239,9 +239,9 @@ function clampBubble(x: number, y: number, w: number, h: number): TranslateBubbl
   };
 }
 
-async function detectOnnx(el: HTMLImageElement, url: string): Promise<TranslateBubble[]> {
+async function detectOnnx(el: HTMLImageElement): Promise<TranslateBubble[]> {
   const lib = await ort();
-  const session = await detectorSession(url);
+  const session = await detectorSession(bundledDetectorUrl());
   const size = 640;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -296,7 +296,7 @@ async function detectOnnx(el: HTMLImageElement, url: string): Promise<TranslateB
   const text = await chatCompletion(cfg, [
     {
       type: 'text',
-      text: `Translate the text in each of the ${crops.length} comic speech bubble images to English. Reply ONLY with a minified JSON array of exactly ${crops.length} strings in the same order as the images. Use an empty string if a bubble has no text.`,
+      text: `${sourceLanguagePhrase(cfg)} in each of the ${crops.length} comic speech bubble images. Reply ONLY with a minified JSON array of exactly ${crops.length} strings in the same order as the images. Use an empty string if a bubble has no text.`,
     },
     ...crops.map((crop) => ({ type: 'image_url', image_url: { url: crop } })),
   ]);
@@ -318,10 +318,15 @@ function cfgOf(): ComicDisplaySettings {
       translateApiUrl: '',
       translateApiKey: '',
       translateModel: '',
-      translateDetectorUrl: '',
+      translateFrom: '',
       translateDepth: 2,
     }
   );
+}
+
+function sourceLanguagePhrase(cfg: ComicDisplaySettings): string {
+  const from = cfg.translateFrom?.trim();
+  return from ? `Translate the text from ${from} to English` : 'Translate the text to English';
 }
 
 async function translatePage(index: number): Promise<void> {
@@ -332,7 +337,7 @@ async function translatePage(index: number): Promise<void> {
   if (!cfg.translateApiUrl) throw new Error('No translation API configured');
   if (cfg.translateEnabled) {
     try {
-      const bubbles = await detectOnnx(el, cfg.translateDetectorUrl.trim() || bundledDetectorUrl());
+      const bubbles = await detectOnnx(el);
       results.set(pageId(index), bubbles);
       return;
     } catch {}
@@ -340,8 +345,7 @@ async function translatePage(index: number): Promise<void> {
   const text = await chatCompletion(cfg, [
     {
       type: 'text',
-      text:
-        'This is a comic page. Detect every speech bubble and text area. For each one translate the text to English. Respond ONLY with minified JSON: {"bubbles":[{"box":[x1,y1,x2,y2],"original":"...","translated":"..."}]} where box coordinates are normalized 0..1 relative to the image size, in reading order. If there is no text reply {"bubbles":[]}.',
+      text: `This is a comic page. Detect every speech bubble and text area. For each one, ${sourceLanguagePhrase(cfg).charAt(0).toLowerCase()}${sourceLanguagePhrase(cfg).slice(1)}. Respond ONLY with minified JSON: {"bubbles":[{"box":[x1,y1,x2,y2],"original":"...","translated":"..."}]} where box coordinates are normalized 0..1 relative to the image size, in reading order. If there is no text reply {"bubbles":[]}.`,
     },
     { type: 'image_url', image_url: { url: pageDataUrl(el) } },
   ]);

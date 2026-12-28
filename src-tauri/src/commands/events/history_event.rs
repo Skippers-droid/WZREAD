@@ -18,45 +18,6 @@ pub(crate) async fn dispatch(
     let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
 
     match operation {
-        "reading_history" => {
-            let work_id = {
-                let id = req_str(payload, "id");
-                if !id.is_empty() {
-                    id
-                } else {
-                    req_str(payload, "ext_id")
-                }
-            };
-            match req_str(payload, "method").to_lowercase().as_str() {
-                "post" => {
-                    ReadingHistoryService::save_reading_history_ext(
-                        &conn,
-                        &req_str(payload, "extension_id"),
-                        &work_id,
-                        req_i64(payload, "chapter_number"),
-                        &req_str(payload, "chapter_slug"),
-                        req_opt_str(payload, "title").as_deref(),
-                        req_i64(payload, "page_number"),
-                        req_opt_str(payload, "cover").as_deref(),
-                    )
-                    .map_err(|e| e.to_string())?;
-                    Ok(Value::Null)
-                }
-                "delete" => {
-                    ReadingHistoryService::delete_reading_history(
-                        &conn,
-                        &req_str(payload, "extension_id"),
-                        &work_id,
-                    )
-                    .map_err(|e| e.to_string())?;
-                    Ok(Value::Null)
-                }
-                other => Err(format!(
-                    "Unknown reading_history method: {} (expected post or delete)",
-                    other
-                )),
-            }
-        }
         "get_reading_history_ext" => {
             let history = ReadingHistoryService::get_reading_history_ext(
                 &conn,
@@ -162,5 +123,42 @@ pub(crate) async fn dispatch(
             serde_json::to_value(history).map_err(|e| e.to_string())
         }
         _ => Err(format!("Unknown history operation: {}", operation)),
+    }
+}
+
+pub(crate) fn reading_history_with(pool: &DbPool, payload: &Value) -> Result<Value, String> {
+    let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+    let work_id = {
+        let id = req_str(payload, "id");
+        if !id.is_empty() {
+            id
+        } else {
+            req_str(payload, "ext_id")
+        }
+    };
+    match req_str(payload, "method").to_lowercase().as_str() {
+        "post" => {
+            ReadingHistoryService::save_reading_history_ext(
+                &conn,
+                &req_str(payload, "extension_id"),
+                &work_id,
+                req_i64(payload, "chapter_number"),
+                &req_str(payload, "chapter_slug"),
+                req_opt_str(payload, "title").as_deref(),
+                req_i64(payload, "page_number"),
+                req_opt_str(payload, "cover").as_deref(),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "delete" => {
+            ReadingHistoryService::delete_reading_history(&conn, &req_str(payload, "extension_id"), &work_id)
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        other => Err(format!(
+            "Unknown reading_history method: {} (expected post or delete)",
+            other
+        )),
     }
 }

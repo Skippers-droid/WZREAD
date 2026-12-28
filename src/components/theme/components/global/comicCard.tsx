@@ -1,5 +1,6 @@
-import { Box, CardMedia, CardActionArea, Typography } from '@mui/material';
+import { Box, CardActionArea, Typography } from '@mui/material';
 import { PyrenzCard } from '../pyrenzCard';
+import { CoverImage } from './coverImage';
 
 export function ComicCard({ comic, onClick, height = 200, fontSize = '0.9rem' }: { comic: any; onClick: () => void; height?: number; fontSize?: string }) {
   return (
@@ -21,36 +22,7 @@ export function ComicCard({ comic, onClick, height = 200, fontSize = '0.9rem' }:
       onClick={onClick}
     >
       <CardActionArea sx={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', height: '100%' }}>
-        {comic.cover ? (
-          <CardMedia
-            component="img"
-            image={comic.cover}
-            referrerPolicy="no-referrer"
-            alt={comic.title}
-            sx={{
-              width: '100%',
-              height,
-              objectFit: 'cover',
-              borderRadius: 2,
-            }}
-          />
-        ) : (
-          <Box
-            sx={{
-              width: '100%',
-              height,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              bgcolor: 'rgba(255,255,255,0.03)',
-              borderRadius: 2,
-            }}
-          >
-            <Typography variant="caption" color="text.disabled">
-              No Cover
-            </Typography>
-          </Box>
-        )}
+        <CoverImage src={comic.cover} title={comic.title} height={height} radius={2} />
         <Box
           sx={{
             position: 'absolute',

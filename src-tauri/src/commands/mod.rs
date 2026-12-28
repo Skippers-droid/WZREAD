@@ -1,13 +1,9 @@
-pub mod chapter;
-pub mod comic;
-pub mod database;
 pub mod events;
-pub mod extension;
-pub mod extension_update;
-pub mod history;
-pub mod library_scan;
+pub mod extensions;
+pub mod library;
 pub mod settings;
-pub mod source;
-pub mod storage;
-pub mod theme;
-pub mod tts;
+pub mod system;
+
+pub use extensions::{extension, extension_update};
+pub use library::{chapter, comic, history, library_scan, source};
+pub use system::{database, storage, theme, tts, sync};

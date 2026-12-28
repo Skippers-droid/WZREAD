@@ -13,8 +13,8 @@ pub fn is_tachiyomi(id: &str) -> bool {
         || trimmed.to_ascii_lowercase().starts_with("eu.kanade.tachiyomi.extension.")
 }
 
-pub fn keiyoushi_package(id: &str) -> Option<String> {
-    let trimmed = id.trim();
+pub(crate) fn suwayomi_package(extension_id: &str) -> Option<String> {
+    let trimmed = extension_id.trim();
     if trimmed.to_ascii_lowercase().starts_with(TACHIYOMI_PREFIX) {
         return Some(trimmed[TACHIYOMI_PREFIX.len()..].trim().to_string());
     }
@@ -27,7 +27,7 @@ pub fn keiyoushi_package(id: &str) -> Option<String> {
 async fn client_async() -> Result<SuwayomiClient> {
     suwayomi::client()
         .await
-        .ok_or_else(|| anyhow!("Keiyoushi sidecar is not running — start it from Settings"))
+        .ok_or_else(|| anyhow!("Start Suwayomi in Settings"))
 }
 
 async fn image_base() -> String {
@@ -167,7 +167,7 @@ fn parse_manga_id(book_id: &str) -> Result<i64> {
     book_id
         .trim()
         .parse::<i64>()
-        .map_err(|_| anyhow!("invalid Keiyoushi manga id: {}", book_id))
+        .map_err(|_| anyhow!("invalid Suwayomi manga id: {}", book_id))
 }
 
 pub async fn browse(source: &str, kind: &str, page: i64, query: Option<&str>) -> Result<Value> {
@@ -308,7 +308,7 @@ pub async fn source_list_items() -> Vec<ExtensionListItem> {
             let mut description = if s.lang.is_empty() {
                 String::new()
             } else {
-                format!("Keiyoushi · {}", s.lang)
+                format!("Suwayomi · {}", s.lang)
             };
             if let Some(pkg) = &s.pkg_name {
                 if !description.is_empty() {
@@ -329,7 +329,7 @@ pub async fn source_list_items() -> Vec<ExtensionListItem> {
                 source_name: String::new(),
                 source_id: None,
                 kind: "comic".to_string(),
-                extension_type: "keiyoushi".to_string(),
+                extension_type: "suwayomi".to_string(),
             }
         })
         .collect()

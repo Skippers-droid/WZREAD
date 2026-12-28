@@ -19,7 +19,7 @@ impl DbConn {
     pub fn open_from_path(db_path: &Path) -> Result<Self> {
         let manager = SqliteConnectionManager::file(db_path);
         let pool = Pool::builder()
-            .max_size(if cfg!(target_os = "android") { 4 } else { 10 })
+            .max_size(if cfg!(target_os = "android") { 4 } else { 24 })
             .build(manager)?;
         let conn = pool.get()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -48,7 +48,7 @@ pub fn is_readonly_error(e: &anyhow::Error) -> bool {
 fn try_init_pool(db_path: &Path) -> Result<DbPool> {
     let manager = SqliteConnectionManager::file(db_path);
     let pool = Pool::builder()
-        .max_size(if cfg!(target_os = "android") { 4 } else { 10 })
+        .max_size(if cfg!(target_os = "android") { 4 } else { 24 })
         .build(manager)
         .with_context(|| {
             format!(

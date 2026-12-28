@@ -1,4 +1,5 @@
 import { invokeEvent } from '../events/useAppEvents';
+import { socketRequest } from '~/api/socket';
 import type { ChapterHistoryEntry, ReadingHistoryResponse } from '~/components/types/api';
 
 export type SaveReadingHistoryInput = {
@@ -11,9 +12,8 @@ export type SaveReadingHistoryInput = {
   cover?: string;
 };
 
-/** POST via the unified `reading_history` operation (method: 'post'). */
-export function postReadingHistory(data: SaveReadingHistoryInput): Promise<void> {
-  return invokeEvent<void>('reading_history', { method: 'post', ...data });
+export function postReadingHistory(data: SaveReadingHistoryInput): Promise<void | null> {
+  return socketRequest<void>('reading_history', { method: 'post', ...data });
 }
 
 export function saveReadingHistoryEvent(data: SaveReadingHistoryInput): Promise<any> {
@@ -58,10 +58,8 @@ export function deleteChapterHistory(
   return invokeEvent<void>('delete_chapter_history_ext', { extension_id, id, chapter_slug });
 }
 
-/** DELETE via the unified `reading_history` operation: deletes the
- * requested row (extension_id + ext_id) from reading history. */
-export function deleteReadingHistory(extension_id: string, ext_id: string): Promise<void> {
-  return invokeEvent<void>('reading_history', { method: 'delete', extension_id, ext_id });
+export function deleteReadingHistory(extension_id: string, ext_id: string): Promise<void | null> {
+  return socketRequest<void>('reading_history', { method: 'delete', extension_id, ext_id });
 }
 
 export function deleteAllReadingHistory(): Promise<void> {
@@ -69,5 +67,8 @@ export function deleteAllReadingHistory(): Promise<void> {
 }
 
 export function getReadingHistory(): Promise<any[]> {
-  return invokeEvent<any[]>('get_reading_history', null);
+  return socketRequest<any[]>('reading_history', {
+    operation: 'get_reading_history',
+    payload: {},
+  }).then((result) => result ?? []);
 }

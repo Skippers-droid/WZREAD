@@ -2,9 +2,9 @@ use crate::db::DbConn;
 use crate::db::DbPool;
 use crate::extension::get_app_handle;
 use crate::services::ReadingHistoryService;
-use crate::services::TrackerService;
 use serde_json::Value;
 use tauri::{Emitter, State};
+use crate::sync::tracker::TrackerService;
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_reading_history_event(
@@ -75,9 +75,7 @@ pub async fn save_reading_history_event(
                 // Drop conn before async call
                 drop(conn);
 
-                // Sync to MangaBaka tracker
                 let _ = TrackerService::sync_tracked_comic(
-                    &pool,
                     &ext_id,
                     &comic_id,
                     &comic_title,

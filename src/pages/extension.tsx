@@ -21,6 +21,7 @@ import NewReleasesIcon from '@mui/icons-material/NewReleases';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import { useExtensionContent } from '~/components';
 import { PyrenzCard, FilterDialog, SkeletonCard } from '~/components';
+import { CoverImage } from '~/components/theme/components/global/coverImage';
 
 export function ExtensionPage() {
   const theme = useTheme();
@@ -264,34 +265,8 @@ export function ExtensionPage() {
                     }}
                     onClick={() => handleItemClick(item)}
                   >
-                    {item.cover ? (
-                      <Box
-                        component="img"
-                        src={item.cover}
-                        referrerPolicy="no-referrer"
-                        alt={item.title || 'Untitled'}
-                        sx={{
-                          width: '100%',
-                          height: 280,
-                          objectFit: 'cover',
-                        }}
-                      />
-                    ) : (
-                      <Box
-                        sx={{
-                          height: 280,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          bgcolor: 'rgba(255,255,255,0.03)',
-                        }}
-                      >
-                        <Typography variant="caption" color={theme.palette.text.disabled}>
-                          No Cover
-                        </Typography>
-                      </Box>
-                    )}
-                    <Box sx={{ p: 1.5 }}>
+                    <CoverImage src={item.cover} title={item.title || 'Untitled'} height={280} />
+                    <Box sx={{ p: 1.5, minWidth: 0 }}>
                       <Typography
                         variant="body2"
                         noWrap

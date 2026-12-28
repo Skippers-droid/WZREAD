@@ -1,9 +1,10 @@
 import { Box, Typography, Chip, Button } from '@mui/material';
-import { useEffect } from 'react';
+import { useEffect, useState, ReactNode } from 'react';
 import { FONT_FAMILIES } from '~/components/theme/overrides';
 import { FONT_SIZE_VALUES } from '~/components/ui/layout/sidebar/ReadingDrawer';
 import type { ProcessedParagraph, NovelReadingSettings, AppFont, ComicDisplaySettings } from '~/components';
 import { ComicPageOverlay, comicTranslateEngine } from '~/components/service/hooks/reader/comicTranslator';
+import { novelTranslateEngine, useNovelParagraphTranslation } from '~/components/service/hooks/reader/novelTranslator';
 
 interface ChapterContentProps {
   isNovelBook: boolean;
@@ -78,6 +79,23 @@ export function ChapterContent({
     comicTranslateEngine.setSettings(comicTranslate ?? null);
   }, [comicTranslate]);
 
+  useEffect(() => {
+    novelTranslateEngine.setChapter(`${id || 'default'}#${chapterNumber || '0'}`);
+  }, [id, chapterNumber]);
+
+  useEffect(() => {
+    const enabled = Boolean(novelSettings?.translateEnabled);
+    const api = comicTranslate?.translateApiUrl
+      ? {
+          url: comicTranslate.translateApiUrl,
+          key: comicTranslate.translateApiKey ?? '',
+          model: comicTranslate.translateModel ?? '',
+          from: novelSettings?.translateFrom ?? '',
+        }
+      : null;
+    novelTranslateEngine.setSettings(enabled ? { enabled, api } : null);
+  }, [novelSettings?.translateEnabled, novelSettings?.translateFrom, comicTranslate]);
+
   if (isNovelBook) {
     return (
       <>
@@ -98,31 +116,13 @@ export function ChapterContent({
           )}
         </Box>
         {novelParagraphs.map((para: ProcessedParagraph, index: number) => (
-          <Box
-            id={`page-${index}`}
+          <NovelParagraph
             key={index}
-            data-page-index={index}
-            sx={{
-              width: '100%',
-              my: novelSettings.paragraphSpacing,
-              opacity: 1,
-              transition: 'opacity 0.2s ease',
-            }}
-          >
-            <Typography
-              variant="body1"
-              paragraph
-              sx={{
-                color: 'text.primary',
-                fontFamily: FONT_FAMILIES[font],
-                fontSize: FONT_SIZE_VALUES[novelSettings.fontSize],
-                lineHeight: novelSettings.lineHeight,
-                whiteSpace: 'pre-wrap',
-              }}
-            >
-              {para.text}
-            </Typography>
-          </Box>
+            index={index}
+            para={para}
+            novelSettings={novelSettings}
+            font={font}
+          />
         ))}
       </>
     );
@@ -336,5 +336,68 @@ export function ChapterContent({
         </Box>
       ))}
     </>
+  );
+}
+
+interface NovelParagraphProps {
+  index: number;
+  para: ProcessedParagraph;
+  novelSettings: NovelReadingSettings;
+  font: AppFont;
+}
+
+function NovelParagraph({ index, para, novelSettings, font }: NovelParagraphProps): ReactNode {
+  const [showOriginal, setShowOriginal] = useState(false);
+  const translated = useNovelParagraphTranslation(index, para.text, para.text);
+  const autoTranslate = Boolean(novelSettings.translateEnabled);
+  const text = autoTranslate && translated.translated && !showOriginal ? translated.translated : para.text;
+
+  return (
+    <Box
+      id={`page-${index}`}
+      data-page-index={index}
+      sx={{
+        width: '100%',
+        my: novelSettings.paragraphSpacing,
+        opacity: 1,
+        transition: 'opacity 0.2s ease',
+      }}
+    >
+      <Typography
+        variant="body1"
+        paragraph
+        sx={{
+          color: 'text.primary',
+          fontFamily: FONT_FAMILIES[font],
+          fontSize: FONT_SIZE_VALUES[novelSettings.fontSize],
+          lineHeight: novelSettings.lineHeight,
+          whiteSpace: 'pre-wrap',
+          ...(autoTranslate && translated.translated
+            ? { cursor: 'pointer', userSelect: 'text' }
+            : {}),
+        }}
+        onClick={
+          autoTranslate && translated.translated
+            ? () => setShowOriginal((v) => !v)
+            : undefined
+        }
+      >
+        {text}
+      </Typography>
+      {autoTranslate && translated.status === 'working' && (
+        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+          Translating...
+        </Typography>
+      )}
+      {autoTranslate && translated.status === 'error' && (
+        <Chip
+          size="small"
+          color="warning"
+          label="Translate failed"
+          onClick={() => novelTranslateEngine.retry(index)}
+          sx={{ mt: 0.5 }}
+        />
+      )}
+    </Box>
   );
 }

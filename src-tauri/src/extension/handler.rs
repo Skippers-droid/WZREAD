@@ -13,8 +13,8 @@ use crate::extension::helpers::{
 };
 use crate::extension::http_proxy::register_extension_sites;
 use crate::extension::loader::{
-    fetch_manifest, find_extension_in_manifest, manifest_extension_id,
-    sanitize_dir_name,
+    fetch_manifest, find_extension_in_manifest, manifest_extension_id, sanitize_dir_name,
+    unwrap_manifest_url,
 };
 use crate::extension::worker::{DownloadWorker, WorkerManager};
 use crate::models::{default_extension_kind, manifest_extension_type, manifest_kind};
@@ -35,18 +35,51 @@ pub struct ExtensionHandler {
 }
 
 impl ExtensionHandler {
+    pub fn global_worker_manager() -> WorkerManager {
+        static MANAGER: once_cell::sync::OnceCell<WorkerManager> = once_cell::sync::OnceCell::new();
+        MANAGER.get_or_init(WorkerManager::new).clone()
+    }
+
+    fn shared_extensions() -> Arc<Mutex<HashMap<String, ExtensionInfo>>> {
+        static STATE: once_cell::sync::OnceCell<Arc<Mutex<HashMap<String, ExtensionInfo>>>> =
+            once_cell::sync::OnceCell::new();
+        STATE.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))).clone()
+    }
+
+    fn shared_extension_paths() -> Arc<Mutex<HashMap<String, PathBuf>>> {
+        static STATE: once_cell::sync::OnceCell<Arc<Mutex<HashMap<String, PathBuf>>>> =
+            once_cell::sync::OnceCell::new();
+        STATE.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))).clone()
+    }
+
+    fn shared_active_ids() -> Arc<Mutex<Vec<String>>> {
+        static STATE: once_cell::sync::OnceCell<Arc<Mutex<Vec<String>>>> =
+            once_cell::sync::OnceCell::new();
+        STATE.get_or_init(|| Arc::new(Mutex::new(Vec::new()))).clone()
+    }
+
+    fn shared_loaded() -> Arc<Mutex<bool>> {
+        static STATE: once_cell::sync::OnceCell<Arc<Mutex<bool>>> =
+            once_cell::sync::OnceCell::new();
+        STATE.get_or_init(|| Arc::new(Mutex::new(false))).clone()
+    }
+
+    pub async fn invalidate() {
+        *Self::shared_loaded().lock().await = false;
+    }
+
     pub fn new(source_path: String, pool: DbPool, bus: Arc<ExtensionBus>) -> Self {
         let extensions_dir = crate::paths::extensions_dir().unwrap_or_else(PathBuf::new);
 
         Self {
             source_path,
-            extensions: Arc::new(Mutex::new(HashMap::new())),
-            extension_paths: Arc::new(Mutex::new(HashMap::new())),
-            active_extension_ids: Arc::new(Mutex::new(Vec::new())),
-            loaded: Arc::new(Mutex::new(false)),
+            extensions: Self::shared_extensions(),
+            extension_paths: Self::shared_extension_paths(),
+            active_extension_ids: Self::shared_active_ids(),
+            loaded: Self::shared_loaded(),
             pool,
             extensions_dir,
-            worker_manager: WorkerManager::new(),
+            worker_manager: Self::global_worker_manager(),
             bus,
         }
     }
@@ -98,11 +131,11 @@ impl ExtensionHandler {
             }
         }
 
-        let mut manifests = Vec::new();
+        let mut manifests: Vec<(String, Manifest)> = Vec::new();
         if let Ok(sources) = SourceService::get_all_sources(&conn) {
             for source in sources.iter().filter(|s| s.is_active) {
                 match fetch_manifest(&source.source_link).await {
-                    Ok(manifest) => manifests.push(manifest),
+                    Ok(manifest) => manifests.push((source.source_link.clone(), manifest)),
                     Err(e) => {
                         warn!(
                             "Failed to fetch manifest from {} while loading extensions: {}",
@@ -127,9 +160,13 @@ impl ExtensionHandler {
 
             let safe_ext_id = sanitize_dir_name(ext_id);
 
-            let ext_info = manifests
+            let (manifest_source_link, ext_info) = manifests
                 .iter()
-                .find_map(|m| find_extension_in_manifest(m, ext_id));
+                .find_map(|(link, manifest)| {
+                    find_extension_in_manifest(manifest, ext_id)
+                        .map(|found| (link.as_str(), found))
+                })
+                .map_or((None, None), |(link, found)| (Some(link), Some(found)));
 
             let installed_version = active_ext.version.clone().filter(|v| !v.trim().is_empty());
             let manifest_info = ext_info;
@@ -145,8 +182,8 @@ impl ExtensionHandler {
                 })
                 .unwrap_or_default()
                 .into_iter()
+                .map(|s| unwrap_manifest_url(&s))
                 .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string())
                 .collect();
             if ext_sites.is_empty() {
                 warn!(
@@ -194,7 +231,7 @@ impl ExtensionHandler {
                         || manifest_version.is_some() && installed_version != manifest_version;
                     if needs_refresh {
                         match ensure_extension_script(
-                            &self.source_path,
+                            manifest_source_link.unwrap_or(self.source_path.as_str()),
                             &safe_ext_id,
                             &self.extensions_dir,
                             manifest_info.and_then(|e| e.script_path.as_deref()),
@@ -257,6 +294,9 @@ impl ExtensionHandler {
             if !source.is_active {
                 continue;
             }
+            if !crate::commands::source::is_cjs_link(&source.source_link) {
+                continue;
+            }
 
             match fetch_manifest(&source.source_link).await {
                 Ok(manifest) => {
@@ -282,7 +322,11 @@ impl ExtensionHandler {
                             version: ext.version.clone(),
                             description: ext.description.clone().unwrap_or_default(),
                             author: ext.author.clone().unwrap_or_default(),
-                            cover: ext.cover.clone().or_else(|| ext.icon.clone()),
+                            cover: ext
+                                .cover
+                                .as_deref()
+                                .map(unwrap_manifest_url)
+                                .or_else(|| ext.icon.as_deref().map(unwrap_manifest_url)),
                             is_active: false,
                             is_loaded: false,
                             download_status: "not_downloaded".to_string(),

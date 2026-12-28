@@ -15,19 +15,25 @@ export interface BackupOptions {
   include?: string[];
 }
 
+const SLOW_TIMEOUT_MS = 300000;
+
 export async function fetchBackupData(options?: BackupOptions): Promise<BackupData> {
-  const result: any = await invokeEvent('get_backup_data', {
-    include: options?.include ?? undefined,
-  });
+  const result: any = await invokeEvent(
+    'get_backup_data',
+    {
+      include: options?.include ?? undefined,
+    },
+    SLOW_TIMEOUT_MS,
+  );
   return result ?? {};
 }
 
 export async function restoreBackup(data: BackupData): Promise<void> {
-  await invokeEvent('restore_backup', { data });
+  await invokeEvent('restore_backup', { data }, SLOW_TIMEOUT_MS);
 }
 
 export async function importBackupManga(data: any): Promise<{ created: any[] }> {
-  return invokeEvent<{ created: any[] }>('import_backup_manga', { data });
+  return invokeEvent<{ created: any[] }>('import_backup_manga', { data }, SLOW_TIMEOUT_MS);
 }
 
 export async function fetchUnassignedComics(): Promise<any[]> {
@@ -35,11 +41,15 @@ export async function fetchUnassignedComics(): Promise<any[]> {
 }
 
 export async function autoMigrate(): Promise<any> {
-  return invokeEvent<any>('auto_migrate', null);
+  return invokeEvent<any>('auto_migrate', null, SLOW_TIMEOUT_MS);
 }
 
 export async function importBookmarks(htmlText: string): Promise<{ created: number }> {
-  return await invokeEvent<{ created: number }>('import_bookmarks', { html: htmlText });
+  return await invokeEvent<{ created: number }>(
+    'import_bookmarks',
+    { html: htmlText },
+    SLOW_TIMEOUT_MS,
+  );
 }
 
 export async function deleteUnmigratedComic(comicId: number): Promise<void> {
@@ -47,7 +57,7 @@ export async function deleteUnmigratedComic(comicId: number): Promise<void> {
 }
 
 export async function fetchMangabakaLibrary(): Promise<{ created: number }> {
-  return invokeEvent<{ created: number }>('migrate_mangabaka_library', null);
+  return invokeEvent<{ created: number }>('migrate_mangabaka_library', null, SLOW_TIMEOUT_MS);
 }
 
 export interface CloudflareCookie {

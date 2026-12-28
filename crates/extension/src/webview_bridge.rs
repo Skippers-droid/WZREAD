@@ -8,9 +8,36 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 static WEBVIEW_BRIDGE: OnceCell<Arc<WebviewBridge>> = OnceCell::new();
+static TRANSPORT: OnceCell<Arc<dyn Fn(&str) + Send + Sync>> = OnceCell::new();
 
 pub fn set_webview_bridge(bridge: Arc<WebviewBridge>) {
     let _ = WEBVIEW_BRIDGE.set(bridge);
+}
+
+pub fn set_transport(publish: Arc<dyn Fn(&str) + Send + Sync>) {
+    let _ = TRANSPORT.set(publish);
+}
+
+pub fn dispatch_response(id: String, payload: Value) {
+    let Some(bridge) = WEBVIEW_BRIDGE.get() else {
+        return;
+    };
+    let response = if let Some(error) = payload.get("error").and_then(|e| e.as_str()) {
+        json!({ "error": error })
+    } else {
+        json!({ "result": payload.get("result").cloned().unwrap_or(Value::Null) })
+    };
+    let pending = bridge.pending.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut map = pending.lock().await;
+        if let Some(tx) = map.remove(&id) {
+            let _ = tx.send(response);
+        }
+    });
+}
+
+pub fn transport_active() -> bool {
+    TRANSPORT.get().is_some()
 }
 
 pub fn get_webview_bridge() -> Option<&'static Arc<WebviewBridge>> {
@@ -100,10 +127,31 @@ impl WebviewBridge {
             "params": params,
         });
 
-        if let Err(e) = self.app_handle.emit("extension:request", &request) {
+        let sent = match TRANSPORT.get() {
+            Some(publish) => {
+                let frame = serde_json::to_string(&json!({
+                    "id": id,
+                    "type": "extension.request",
+                    "payload": request,
+                }))
+                .unwrap_or_default();
+                if frame.is_empty() {
+                    Err(anyhow::anyhow!("Failed to serialize extension request"))
+                } else {
+                    publish(&frame);
+                    Ok(())
+                }
+            }
+            None => self
+                .app_handle
+                .emit("extension:request", &request)
+                .map_err(|e| anyhow::anyhow!("Failed to send extension request: {}", e)),
+        };
+
+        if let Err(e) = sent {
             let mut map = self.pending.lock().await;
             map.remove(&id);
-            return Err(anyhow::anyhow!("Failed to send extension request: {}", e));
+            return Err(e);
         }
 
         let timeout = std::time::Duration::from_secs(timeout_seconds);

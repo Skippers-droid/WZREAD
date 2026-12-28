@@ -95,7 +95,7 @@ pub fn manifest_kind(ext: &ManifestExtension) -> String {
 
 pub fn manifest_extension_type(ext: &ManifestExtension) -> String {
     if ext.jar_url.as_deref().map(|u| !u.trim().is_empty()).unwrap_or(false) {
-        "keiyoushi".to_string()
+        "suwayomi".to_string()
     } else {
         "wzextension".to_string()
     }

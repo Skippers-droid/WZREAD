@@ -16,6 +16,26 @@ pub struct SuwayomiSource {
     pub version: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StoreExtensionSource {
+    pub id: String,
+    pub name: String,
+    pub lang: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StoreExtension {
+    pub pkg_name: String,
+    pub name: String,
+    pub version_name: String,
+    pub lang: String,
+    pub icon_url: Option<String>,
+    pub is_installed: bool,
+    pub has_update: bool,
+    pub is_obsolete: bool,
+    pub sources: Vec<StoreExtensionSource>,
+}
+
 #[derive(Clone)]
 pub struct SuwayomiClient {
     base: String,
@@ -79,6 +99,23 @@ impl SuwayomiClient {
             .get("data")
             .cloned()
             .ok_or_else(|| anyhow!("sidecar response has no data"))
+    }
+
+    pub async fn trigger_global_update(&self) -> Result<Value> {
+        let resp = self
+            .http()?
+            .post(format!("{}/api/v1/update/fetch", self.base))
+            .header(reqwest::header::AUTHORIZATION, &self.auth)
+            .send()
+            .await
+            .context("sidecar update request failed")?;
+
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!("sidecar HTTP {}: {}", status, truncate(&text, 300));
+        }
+        Ok(json!({ "queued": true }))
     }
 
     pub async fn installed_sources(&self) -> Result<Vec<SuwayomiSource>> {
@@ -455,6 +492,164 @@ impl SuwayomiClient {
             json!({ "id": pkg_name }),
         )
         .await
+    }
+
+    pub async fn add_store(&self, url: &str) -> Result<String> {
+        let data = self
+            .graphql(
+                "mutation($url: String!) {
+                  addExtensionStore(input: {indexUrl: $url}) {
+                    extensionStore { indexUrl }
+                  }
+                }",
+                json!({ "url": url }),
+            )
+            .await?;
+        Ok(data
+            .pointer("/addExtensionStore/extensionStore/indexUrl")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| url.to_string()))
+    }
+
+    pub async fn remove_store(&self, url: &str) -> Result<()> {
+        self.graphql(
+            "mutation($url: String!) {
+              removeExtensionStore(input: {indexUrl: $url}) {
+                extensionStore { indexUrl }
+              }
+            }",
+            json!({ "url": url }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn refresh_extensions(&self) -> Result<Vec<String>> {
+        let data = self
+            .graphql(
+                "mutation { fetchExtensions(input: {}) { extensions { pkgName } } }",
+                json!({}),
+            )
+            .await?;
+        Ok(data
+            .pointer("/fetchExtensions/extensions")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        e.get("pkgName")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn list_extensions(&self, url: &str) -> Result<Vec<StoreExtension>> {
+        let data = self
+            .graphql(
+                "query($url: String!) {
+                  extensions(condition: {storeIndexUrl: $url}) {
+                    nodes {
+                      pkgName name versionName lang iconUrl isInstalled hasUpdate isObsolete storeIndexUrl
+                      source { nodes { id name lang } }
+                    }
+                  }
+                }",
+                json!({ "url": url }),
+            )
+            .await?;
+
+        let nodes = data
+            .pointer("/extensions/nodes")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        Ok(nodes
+            .iter()
+            .filter_map(|node| {
+                let pkg_name = node.get("pkgName")?.as_str()?.to_string();
+                if pkg_name.is_empty() {
+                    return None;
+                }
+                Some(StoreExtension {
+                    pkg_name,
+                    name: node
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    version_name: node
+                        .get("versionName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    lang: node
+                        .get("lang")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    icon_url: node
+                        .get("iconUrl")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty()),
+                    is_installed: node
+                        .get("isInstalled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    has_update: node
+                        .get("hasUpdate")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    is_obsolete: node
+                        .get("isObsolete")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    sources: node
+                        .pointer("/source/nodes")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|s| {
+                                    Some(StoreExtensionSource {
+                                        id: s.get("id")?.as_str()?.to_string(),
+                                        name: s
+                                            .get("name")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("")
+                                            .to_string(),
+                                        lang: s
+                                            .get("lang")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("")
+                                            .to_string(),
+                                    })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+            })
+            .collect())
+    }
+
+    pub async fn install(&self, pkg_name: &str, update: bool) -> Result<Value> {
+        let patch = if update { "update: true" } else { "install: true" };
+        let query = format!(
+            "mutation($id: String!) {{
+              updateExtension(input: {{id: $id, patch: {{{patch}}}}}) {{
+                extension {{ pkgName isInstalled }}
+              }}
+            }}"
+        );
+        let data = self.graphql(&query, json!({ "id": pkg_name })).await?;
+        data.pointer("/updateExtension/extension")
+            .cloned()
+            .ok_or_else(|| anyhow!("sidecar install returned no extension"))
     }
 }
 

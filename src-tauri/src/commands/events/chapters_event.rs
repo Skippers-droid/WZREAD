@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::commands::chapter::{download_chapter_with, sanitize_path};
+use crate::commands::chapter::sanitize_path;
 use crate::db::DbPool;
 use crate::extension::bus::ExtensionBus;
 use crate::models::DownloadChapterInput;
@@ -91,8 +91,8 @@ fn scan_all_downloads() -> Vec<Value> {
 pub(crate) async fn dispatch(
     operation: &str,
     payload: &Value,
-    pool: &DbPool,
-    bus: &Arc<ExtensionBus>,
+    _pool: &DbPool,
+    _bus: &Arc<ExtensionBus>,
 ) -> Result<Value, String> {
     match operation {
         "get_cached_chapter_images" => {
@@ -118,30 +118,6 @@ pub(crate) async fn dispatch(
                 "message": "Chapter not cached locally",
             }))
         }
-        "download_chapter" => {
-            let input = parse_input(payload)?;
-            download_chapter_with(pool, bus, input).await
-        }
-        "get_chapter_download_status" => {
-            let comic_title = payload
-                .get("comic_title")
-                .and_then(|v| v.as_str())
-                .or_else(|| payload.get("title").and_then(|v| v.as_str()))
-                .unwrap_or("")
-                .to_string();
-            let chapters = if comic_title.trim().is_empty() {
-                scan_all_downloads()
-            } else {
-                let dir = DownloadService::get_comic_dir(&sanitize_path(&comic_title));
-                scan_downloaded_dir(&dir, &comic_title)
-            };
-            Ok(serde_json::json!({
-                "success": true,
-                "comic_title": comic_title,
-                "count": chapters.len(),
-                "chapters": chapters,
-            }))
-        }
         "delete_chapter_download" => {
             let input = parse_input(payload)?;
             let chapter_title = match input.chapter_title.as_deref() {
@@ -164,4 +140,19 @@ pub(crate) async fn dispatch(
         }
         _ => Err(format!("Unknown chapters operation: {}", operation)),
     }
+}
+
+pub(crate) fn chapter_downloads_value(comic_title: &str) -> Value {
+    let chapters = if comic_title.trim().is_empty() {
+        scan_all_downloads()
+    } else {
+        let dir = DownloadService::get_comic_dir(&sanitize_path(comic_title));
+        scan_downloaded_dir(&dir, comic_title)
+    };
+    serde_json::json!({
+        "success": true,
+        "comic_title": comic_title,
+        "count": chapters.len(),
+        "chapters": chapters,
+    })
 }

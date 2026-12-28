@@ -2,7 +2,6 @@ pub mod client;
 pub mod config;
 pub mod download;
 pub mod image_server;
-pub mod index;
 pub mod process;
 
 use anyhow::{Context, Result};
@@ -201,7 +200,7 @@ pub async fn installed_sources() -> Result<Vec<SuwayomiSource>> {
         }
     }
 
-    let c = client().await.context("Keiyoushi sidecar is not running")?;
+    let c = client().await.context("Start Suwayomi in Settings")?;
     let sources = c.installed_sources().await?;
     let mut cache = SOURCE_CACHE.write().await;
     *cache = Some((Instant::now(), sources.clone()));

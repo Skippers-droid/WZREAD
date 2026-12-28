@@ -55,7 +55,7 @@ struct CookieEntry {
 
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024; 
+const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_COOKIES_PER_DOMAIN: usize = 50;
 const MAX_COOKIE_SIZE: usize = 4096;
 const COOKIE_TTL_SECS: u64 = 86_400;

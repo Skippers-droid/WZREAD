@@ -10,6 +10,7 @@ import { I18nextProvider } from 'react-i18next';
 import { useAppSettings } from './context';
 import { invoke } from '@tauri-apps/api/core';
 import { initializeExtensionHost, shutdownExtensionHost } from './extension-host';
+import { fetchSetting } from './components/service/hooks/settings/useSettings';
 
 const Details = lazy(() => import('./pages/details').then((mod) => ({ default: mod.Details })));
 const Chapter = lazy(() => import('./pages/chapter').then((mod) => ({ default: mod.Chapter })));
@@ -52,7 +53,7 @@ function App() {
   useEffect(() => {
     const loadSavedTheme = async () => {
       try {
-        const savedTheme = await invoke<string>("get_setting", { key: "app_theme" });
+        const savedTheme = await fetchSetting("app_theme");
         if (savedTheme === "light" || savedTheme === "dark") {
           setThemeMode(savedTheme);
         } else {
@@ -69,7 +70,7 @@ function App() {
     try {
       let savedMode: "light" | "dark" | null = null;
       try {
-        const setting = await invoke<string>("get_setting", { key: "app_theme" });
+        const setting = await fetchSetting("app_theme");
         savedMode = setting === "light" || setting === "dark" ? setting : null;
       } catch {
         savedMode = null;

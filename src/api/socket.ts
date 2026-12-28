@@ -14,6 +14,8 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
+const RECONNECT_DELAY = 3000;
+
 class WsClient {
   private ws: WebSocket | null = null;
   private connecting: Promise<WebSocket | null> | null = null;
@@ -21,7 +23,28 @@ class WsClient {
   private pushHandlers = new Set<PushHandler>();
   private authWaiters: Array<(ok: boolean) => void> = [];
   private seq = 0;
-  private unreachable = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private serverInfo: { url: string; token: string } | null = null;
+  private nextAttemptAt = 0;
+
+  private scheduleReconnect(): void {
+    if (this.retryTimer || this.ws || this.connecting) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.connect();
+    }, RECONNECT_DELAY);
+  }
+
+  private async fetchServerInfo(): Promise<{ url: string; token: string } | null> {
+    if (this.serverInfo) {
+      return this.serverInfo;
+    }
+    const info = await invoke<{ url: string; token: string } | null>('server_info');
+    if (info?.url && info?.token) {
+      this.serverInfo = info;
+    }
+    return this.serverInfo;
+  }
 
   private async connect(): Promise<WebSocket | null> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -30,14 +53,16 @@ class WsClient {
     if (this.connecting) {
       return this.connecting;
     }
-    if (this.unreachable) {
+    if (Date.now() < this.nextAttemptAt) {
+      this.scheduleReconnect();
       return null;
     }
+    this.nextAttemptAt = Date.now() + RECONNECT_DELAY;
     this.connecting = (async () => {
       try {
-        const info = await invoke<{ url: string; token: string } | null>('server_info');
-        if (!info?.url || !info?.token) {
-          this.unreachable = true;
+        const info = await this.fetchServerInfo();
+        if (!info) {
+          this.scheduleReconnect();
           return null;
         }
         const ws = new WebSocket(info.url);
@@ -57,6 +82,7 @@ class WsClient {
             this.ws = null;
           }
           this.failAll(new Error('WebSocket closed'));
+          this.scheduleReconnect();
         };
         await opened;
         const authed = new Promise<boolean>((resolve) => {
@@ -67,14 +93,14 @@ class WsClient {
         );
         const ok = await authed;
         if (!ok) {
-          this.unreachable = true;
           ws.close();
+          this.scheduleReconnect();
           return null;
         }
         this.ws = ws;
         return ws;
       } catch {
-        this.unreachable = true;
+        this.scheduleReconnect();
         return null;
       } finally {
         this.connecting = null;
@@ -164,7 +190,16 @@ class WsClient {
   }
 }
 
-export const socket = new WsClient();
+const globalScope = globalThis as typeof globalThis & { __wzreadSocket?: WsClient };
+
+function instance(): WsClient {
+  if (!globalScope.__wzreadSocket) {
+    globalScope.__wzreadSocket = new WsClient();
+  }
+  return globalScope.__wzreadSocket;
+}
+
+export const socket = instance();
 
 export async function socketRequest<T = any>(
   type: string,
@@ -172,12 +207,12 @@ export async function socketRequest<T = any>(
   timeoutMs?: number,
 ): Promise<T | null> {
   try {
-    return await socket.request<T>(type, payload ?? {}, timeoutMs);
+    return await instance().request<T>(type, payload ?? {}, timeoutMs);
   } catch {
     return null;
   }
 }
 
 export function onSocketPush(handler: PushHandler): () => void {
-  return socket.onPush(handler);
+  return instance().onPush(handler);
 }

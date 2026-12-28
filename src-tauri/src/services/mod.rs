@@ -6,7 +6,6 @@ mod reading_history_service;
 mod settings_service;
 mod source_service;
 pub mod store;
-mod tracker_service;
 
 pub use backup_service::BackupService;
 pub use comic_service::ComicService;
@@ -19,4 +18,3 @@ pub use library_update::{
 pub use reading_history_service::ReadingHistoryService;
 pub use settings_service::SettingsService;
 pub use source_service::SourceService;
-pub use tracker_service::TrackerService;

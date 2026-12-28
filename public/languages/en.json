@@ -79,7 +79,7 @@
     "export_logs": "Export logs",
     "export_logs_desc": "Export application logs to a text file for troubleshooting.",
     "suwayomi_runtime": "Suwayomi Runtime",
-    "suwayomi_runtime_desc": "Enable or disable the Suwayomi sidecar process used for Keiyoushi/Suwayomi extensions. Changing this requires an app restart to take effect.",
+    "suwayomi_runtime_desc": "Enable or disable the Suwayomi sidecar process used for Suwayomi extensions. Changing this requires an app restart to take effect.",
     "raw_image_stream_size": "Raw Image Stream Size",
     "raw_image_stream_size_desc": "Maximum size in MB for streaming raw images during chapter downloads. Larger values use more memory but may improve download speed.",
     "delete_database": "Delete Database",
@@ -88,7 +88,8 @@
     "confirm_delete_database": "Confirm Delete Database",
     "logs_exported": "Application logs exported to a text file",
     "failed_to_export_logs": "Failed to export application logs",
-    "suwayomi_runtime_running": "Suwayomi Sidecar is running"
+    "suwayomi_runtime_running": "Suwayomi Sidecar is running",
+    "suwayomi_runtime_disabled": "Suwayomi Sidecar is disabled. Re-enabling takes effect after an app restart."
   },
   "fonts_language": {
     "title": "Fonts & Language",

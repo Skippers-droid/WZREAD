@@ -1,5 +1,6 @@
 import { listen, emit } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { socket } from '~/api/socket';
 
 interface ExtensionRequest {
   id: string;
@@ -17,6 +18,7 @@ interface WorkerEntry {
 class ExtensionHost {
   private workers = new Map<string, WorkerEntry>();
   private unlisten: (() => void) | null = null;
+  private unpush: (() => void) | null = null;
   private initializing = false;
 
   async initialize(): Promise<void> {
@@ -28,9 +30,15 @@ class ExtensionHost {
       this.unlisten = await listen<ExtensionRequest>('extension:request', (event) => {
         void this.handleRequest(event.payload);
       });
-      console.log('[ExtensionHost] Initialized');
+      if (await socket.available()) {
+        this.unpush = socket.onPush((frame) => {
+          if (frame.type === 'extension.request') {
+            void this.handleRequest(frame.payload as ExtensionRequest);
+          }
+        });
+      }
     } catch (err) {
-      console.error('[ExtensionHost] Failed to initialize:', err);
+      void err;
     } finally {
       this.initializing = false;
     }
@@ -40,6 +48,10 @@ class ExtensionHost {
     if (this.unlisten) {
       this.unlisten();
       this.unlisten = null;
+    }
+    if (this.unpush) {
+      this.unpush();
+      this.unpush = null;
     }
     for (const [, entry] of this.workers) {
       entry.worker.terminate();
@@ -61,11 +73,19 @@ class ExtensionHost {
     worker.onmessage = (event) => {
       void this.handleWorkerMessage(worker, event.data);
     };
-    worker.onerror = (event) => {
-      console.error(`[ExtensionHost] Worker error for ${extensionId}:`, event.message);
-    };
     this.workers.set(extensionId, { worker, script });
     return worker;
+  }
+
+  private async respond(id: string, body: Record<string, unknown>): Promise<void> {
+    const sent = await socket.send({
+      id,
+      type: 'extension.response',
+      payload: body,
+    });
+    if (!sent) {
+      await emit('extension:response', { id, ...body });
+    }
   }
 
   private async handleRequest(request: ExtensionRequest): Promise<void> {
@@ -79,10 +99,7 @@ class ExtensionHost {
         params: request.params,
       });
     } catch (err: any) {
-      await emit('extension:response', {
-        id: request.id,
-        error: err?.message || String(err),
-      });
+      await this.respond(request.id, { error: err?.message || String(err) });
     }
   }
 
@@ -101,11 +118,11 @@ class ExtensionHost {
     if (!data.id) return;
 
     if (data.error !== undefined) {
-      await emit('extension:response', { id: data.id, error: String(data.error) });
+      await this.respond(data.id, { error: String(data.error) });
       return;
     }
 
-    await emit('extension:response', { id: data.id, result: data.result ?? null });
+    await this.respond(data.id, { result: data.result ?? null });
   }
 
   private async handleFetch(
@@ -113,12 +130,23 @@ class ExtensionHost {
     data: { id: string; extension_id: string; url: string; opts?: any },
   ): Promise<void> {
     try {
-      const result = await invoke<any>('extension_fetch', {
-        id: data.id,
-        extensionId: data.extension_id,
-        url: data.url,
-        opts: data.opts ?? null,
-      });
+      const result =
+        (await socket.request<any>(
+          'extension.fetch',
+          {
+            id: data.id,
+            extension_id: data.extension_id,
+            url: data.url,
+            opts: data.opts ?? null,
+          },
+          120000,
+        )) ??
+        (await invoke<any>('extension_fetch', {
+          id: data.id,
+          extensionId: data.extension_id,
+          url: data.url,
+          opts: data.opts ?? null,
+        }));
       worker.postMessage({
         type: 'fetch-response',
         id: data.id,

@@ -14,6 +14,7 @@ import {
   cloudflareStoreCookies,
   cloudflareGetCookies,
 } from '~/components';
+import { readerScroller } from '~/components/service/hooks/reader/scroller';
 import { useAppSettings } from '../context';
 import {
   ChapterContent,
@@ -107,7 +108,7 @@ export function Chapter() {
     const step = (now: number) => {
       const dt = Math.min(now - last, 100);
       last = now;
-      window.scrollBy(0, (speed * dt) / 1000);
+      readerScroller().scrollBy(0, (speed * dt) / 1000);
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
@@ -119,10 +120,11 @@ export function Chapter() {
       if (isPagedMode) return;
       const target = e.target as HTMLElement;
       if (target.closest('button,a,input,video,select,textarea')) return;
+      const scroller = readerScroller();
       if (comicDisplaySettings.autoScroll) {
         setAutoScrollPlaying((playing) => !playing);
       } else if (comicDisplaySettings.oneScreenScroll) {
-        window.scrollBy({ top: window.innerHeight * 0.9, behavior: 'smooth' });
+        scroller.scrollBy({ top: scroller.clientHeight * 0.9, behavior: 'smooth' });
       }
     },
     [isPagedMode, comicDisplaySettings.autoScroll, comicDisplaySettings.oneScreenScroll],
@@ -384,6 +386,7 @@ export function Chapter() {
             id={id || ''}
             onPrevPage={handlePrevPage}
             onNextPage={handleNextPage}
+            comicTranslate={comicDisplaySettings}
           />
         </Box>
       </Box>

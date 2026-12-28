@@ -210,7 +210,7 @@ export function Home() {
           component="main"
           sx={{ flexGrow: 1, minWidth: 0, maxWidth: '100%', p: { xs: 1, sm: 3 } }}
         >
-          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2, mb: 2 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2, mb: 2, mt: { xs: 2.5, sm: 0 }, pt: { xs: 1, sm: 0 } }}>
             {(['comic','novel','anime'] as const).map((cat) => (
               <Button
                 key={cat}
