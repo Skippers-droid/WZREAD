@@ -143,16 +143,15 @@ async fn run_update_check(pool: &crate::db::DbPool, bus: &Arc<ExtensionBus>) -> 
         };
 
         if is_new_chapter {
+            let event = json!({
+                "jsonrpc": "2.0",
+                "method": "comic_updated",
+                "params": crate::commands::comic::build_comic_data(&updated)
+            });
             if let Some(app) = crate::extension::get_app_handle() {
-                let _ = app.emit(
-                    "app:event",
-                    json!({
-                        "jsonrpc": "2.0",
-                        "method": "comic_updated",
-                        "params": crate::commands::comic::build_comic_data(&updated)
-                    }),
-                );
+                let _ = app.emit("app:event", event.clone());
             }
+            crate::push_app_event(event);
             info!(
                 "New chapter detected for {}: latest now {:?}",
                 comic.ext_id, updated.latest_chapter

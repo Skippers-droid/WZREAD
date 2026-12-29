@@ -18,10 +18,16 @@ import {
   useTheme,
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { invoke } from '@tauri-apps/api/core';
-import { listCustomThemesInDirectory, useThemes } from '~/components';
+import { useThemes } from '~/components';
+import type { Theme } from '~/components/types/api';
+import {
+  PERMISSION_LABELS,
+  grantPack,
+  hasPackGrant,
+  isSafeMode,
+  themeLevel,
+} from '~/components/theme/pack';
 import { useAppSettings } from '~/context';
 
 interface ThemeFormProps {
@@ -32,46 +38,21 @@ export function ThemeForm({ onThemeChange }: ThemeFormProps) {
   const { t } = useTranslation();
   const theme = useTheme();
   const [themeDialogOpen, setThemeDialogOpen] = useState(false);
-  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
-    open: false,
-    message: '',
-    severity: 'success',
-  });
+    const [pendingHighTheme, setPendingHighTheme] = useState<Theme | null>(null);
+    const [safeMode, setSafeMode] = useState(false);
+    const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
+      open: false,
+      message: '',
+      severity: 'success',
+    });
 
-  const { themes, activeThemeFolder, loading, loadThemes } = useThemes();
-  const { setActiveTheme, customThemeDir, setCustomThemeDir } = useAppSettings();
-  const [pickingFolder, setPickingFolder] = useState(false);
+    const { themes, activeThemeFolder, loading, loadThemes } = useThemes();
+    const { setActiveTheme, customThemeDir, setCustomThemeDir } = useAppSettings();
 
-  useEffect(() => {
-    loadThemes();
-  }, [loadThemes]);
-
-  const handleChooseThemeFolder = async () => {
-    try {
-      setPickingFolder(true);
-      const dir = await invoke<string | null>('pick_theme_folder');
-      if (!dir) return;
-      const foundThemes = await listCustomThemesInDirectory(dir);
-      setCustomThemeDir(dir);
-      await loadThemes();
-      setSnackbar({
-        open: true,
-        message:
-          foundThemes.length > 0
-            ? t('theme.folder_set', { count: foundThemes.length })
-            : t('theme.folder_set_empty'),
-        severity: foundThemes.length > 0 ? 'success' : 'error',
-      });
-    } catch (error) {
-      setSnackbar({
-        open: true,
-        message: (error as Error).message || t('theme.folder_set_failed'),
-        severity: 'error',
-      });
-    } finally {
-      setPickingFolder(false);
-    }
-  };
+    useEffect(() => {
+      loadThemes();
+      isSafeMode().then(setSafeMode).catch(() => {});
+    }, [loadThemes]);
 
   const handleClearThemeFolder = async () => {
     setCustomThemeDir(null);
@@ -92,25 +73,42 @@ export function ThemeForm({ onThemeChange }: ThemeFormProps) {
     });
   };
 
-  const handleActivateTheme = async (folder: string) => {
-    try {
-      await setActiveTheme(folder);
-      setSnackbar({
-        open: true,
-        message: t('theme.activated'),
-        severity: 'success',
-      });
-      setThemeDialogOpen(false);
-      await loadThemes();
-      if (onThemeChange) onThemeChange();
-    } catch (error) {
-      setSnackbar({
-        open: true,
-        message: (error as Error).message || t('theme.activate_failed'),
-        severity: 'error',
-      });
-    }
-  };
+  const activateThemeNow = async (folder: string) => {
+      try {
+        await setActiveTheme(folder);
+        setSnackbar({
+          open: true,
+          message: t('theme.activated'),
+          severity: 'success',
+        });
+        setThemeDialogOpen(false);
+        await loadThemes();
+        if (onThemeChange) onThemeChange();
+      } catch (error) {
+        setSnackbar({
+          open: true,
+          message: (error as Error).message || t('theme.activate_failed'),
+          severity: 'error',
+        });
+      }
+    };
+
+    const handleActivateTheme = async (folder: string) => {
+      const target = themes.find((t) => t.folder === folder);
+      if (target && target.custom && themeLevel(target) === 'high' && !hasPackGrant(target)) {
+        setPendingHighTheme(target);
+        return;
+      }
+      await activateThemeNow(folder);
+    };
+
+    const confirmHighTheme = async () => {
+      if (!pendingHighTheme) return;
+      grantPack(pendingHighTheme);
+      const folder = pendingHighTheme.folder;
+      setPendingHighTheme(null);
+      await activateThemeNow(folder);
+    };
 
   const closeSnackbar = () => {
     setSnackbar({ ...snackbar, open: false });
@@ -140,12 +138,18 @@ export function ThemeForm({ onThemeChange }: ThemeFormProps) {
             </Typography>
           </Box>
           <Button
-            variant="outlined"
-            onClick={() => setThemeDialogOpen(true)}
-          >
-            {t('theme.change')}
-          </Button>
-        </Box>
+                      variant="outlined"
+                      onClick={() => setThemeDialogOpen(true)}
+                    >
+                      {t('theme.change')}
+                    </Button>
+                  </Box>
+
+                  {safeMode && (
+                    <Alert severity="warning" sx={{ mb: 2 }}>
+                      Safe mode is active: theme packs are disabled. Restart without --safe-mode to enable them.
+                    </Alert>
+                  )}
 
         <Box
           sx={{
@@ -171,16 +175,6 @@ export function ThemeForm({ onThemeChange }: ThemeFormProps) {
             {t('theme.custom_folder_desc')}
           </Typography>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={pickingFolder ? <CircularProgress size={16} /> : <FolderOpenIcon />}
-              onClick={handleChooseThemeFolder}
-              disabled={pickingFolder}
-              sx={{ textTransform: 'none' }}
-            >
-              {t('theme.choose_folder')}
-            </Button>
             <Button
               variant="outlined"
               size="small"
@@ -267,20 +261,36 @@ export function ThemeForm({ onThemeChange }: ThemeFormProps) {
                           {themeItem.name}
                         </Typography>
                         {themeItem.custom && (
-                          <Box
-                            component="span"
-                            sx={{
-                              fontSize: '0.65rem',
-                              px: 0.75,
-                              py: 0.25,
-                              borderRadius: 1,
-                              color: theme.palette.primary.main,
-                              bgcolor: `${theme.palette.primary.main}22`,
-                            }}
-                          >
-                            {t('theme.custom_badge')}
-                          </Box>
-                        )}
+                                                  <Box
+                                                    component="span"
+                                                    sx={{
+                                                      fontSize: '0.65rem',
+                                                      px: 0.75,
+                                                      py: 0.25,
+                                                      borderRadius: 1,
+                                                      color: theme.palette.primary.main,
+                                                      bgcolor: `${theme.palette.primary.main}22`,
+                                                    }}
+                                                  >
+                                                    {t('theme.custom_badge')}
+                                                  </Box>
+                                                )}
+                                                {themeItem.custom && themeLevel(themeItem) !== 'basic' && (
+                                                  <Box
+                                                    component="span"
+                                                    sx={{
+                                                      fontSize: '0.65rem',
+                                                      px: 0.75,
+                                                      py: 0.25,
+                                                      borderRadius: 1,
+                                                      color: theme.palette.text.secondary,
+                                                      bgcolor: `${theme.palette.text.secondary}22`,
+                                                      textTransform: 'uppercase',
+                                                    }}
+                                                  >
+                                                    {themeLevel(themeItem)}
+                                                  </Box>
+                                                )}
                       </Box>
                       {themeItem.description && (
                         <Typography
@@ -323,7 +333,40 @@ export function ThemeForm({ onThemeChange }: ThemeFormProps) {
         </DialogActions>
       </Dialog>
 
-      <Snackbar
+            <Dialog
+              open={!!pendingHighTheme}
+              onClose={() => setPendingHighTheme(null)}
+              maxWidth="sm"
+              fullWidth
+            >
+              <DialogTitle>Enable high-level theme "{pendingHighTheme?.name}"?</DialogTitle>
+              <DialogContent>
+                <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: 1.5 }}>
+                  This theme runs scripts in a sandboxed frame and can request:
+                </Typography>
+                {(pendingHighTheme?.permissions?.length ?? 0) === 0 ? (
+                  <Typography variant="body2" sx={{ color: theme.palette.text.secondary }}>
+                    No permissions. It can only draw inside its own slots.
+                  </Typography>
+                ) : (
+                  <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                    {(pendingHighTheme?.permissions ?? []).map((perm) => (
+                      <Box component="li" key={perm} sx={{ color: theme.palette.text.primary, mb: 0.5 }}>
+                        <Typography variant="body2">{PERMISSION_LABELS[perm] || perm}</Typography>
+                      </Box>
+                    ))}
+                  </Box>
+                )}
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setPendingHighTheme(null)}>Cancel</Button>
+                <Button variant="contained" onClick={() => void confirmHighTheme()}>
+                  Enable theme
+                </Button>
+              </DialogActions>
+            </Dialog>
+
+            <Snackbar
         open={snackbar.open}
         autoHideDuration={6000}
         onClose={closeSnackbar}

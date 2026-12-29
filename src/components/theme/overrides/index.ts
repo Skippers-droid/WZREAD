@@ -4,12 +4,14 @@ import { breakpoints } from './breakpoints';
 import { components as defaultComponents } from '../components';
 import { ThemeColors, ThemeComponentOverrides, ThemeTypography, ThemeShadows } from '~/components';
 
-export type AppFont = 'cosmic_neue' | 'open_dyslexic' | 'arial';
+export type AppFont = 'cosmic_neue' | 'arial' | 'open_dyslexic' | 'lexend' | 'atkinson';
 
 export const FONT_FAMILIES: Record<AppFont, string> = {
   cosmic_neue: '"Comic Neue", "Inter", "Roboto", "Helvetica", "Arial", sans-serif',
-  open_dyslexic: '"Open Dyslexic", "Comic Neue", sans-serif',
   arial: 'Arial, sans-serif',
+  open_dyslexic: '"Open-Dyslexic", "Comic Neue", "Inter", sans-serif',
+  lexend: '"Lexend", "Inter", "Roboto", sans-serif',
+  atkinson: '"Atkinson Hyperlegible", "Inter", "Roboto", sans-serif',
 };
 
 export const DEFAULT_FONT: AppFont = 'cosmic_neue';

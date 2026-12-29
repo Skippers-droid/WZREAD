@@ -7,27 +7,12 @@ use crate::models::*;
 use crate::services::SourceService;
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::fs::OpenOptions;
-use std::io::Write;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, warn};
 
 fn is_verbose() -> bool {
     std::env::var("WZREAD_VERBOSE")
         .map(|v| v == "1" || v == "true")
         .unwrap_or(false)
-}
-
-fn log_extension_install(extension_id: &str, message: &str) {
-    if let Some(log_dir) = crate::paths::log_dir() {
-        let _ = std::fs::create_dir_all(&log_dir);
-        let log_path = log_dir.join("extension-install.log");
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
-            let timestamp = chrono::Local::now()
-                .format("%Y-%m-%d %H:%M:%S%.3f")
-                .to_string();
-            let _ = writeln!(file, "[{}] [{}] {}", timestamp, extension_id, message);
-        }
-    }
 }
 
 async fn mihon_all_results(
@@ -80,31 +65,13 @@ impl ExtensionHandler {
     ) -> Result<()> {
         let verbose = is_verbose();
 
-        log_extension_install(
-            extension_id,
-            &format!("=== Starting installation for {}", extension_id),
-        );
         debug!("download_extension: verbose={}", verbose);
 
         self.update_worker_status(worker_id, "downloading", "Fetching manifest...")
             .await;
-        log_extension_install(extension_id, "Step 1/7: Fetching manifest from source");
-        info!(
-            "download_extension[{}]: fetching manifest from {}",
-            extension_id, self.source_path
-        );
 
         let manifest = match fetch_manifest(&self.source_path).await {
             Ok(m) => {
-                if verbose {
-                    log_extension_install(
-                        extension_id,
-                        &format!(
-                            "Manifest fetched successfully, {} extensions",
-                            m.extensions.len()
-                        ),
-                    );
-                }
                 debug!(
                     "download_extension[{}]: manifest fetched, {} extensions",
                     extension_id,
@@ -115,7 +82,6 @@ impl ExtensionHandler {
             Err(e) => {
                 let msg = format!("Failed to fetch manifest: {}", e);
                 error!("download_extension[{}]: {}", extension_id, msg);
-                log_extension_install(extension_id, &format!("ERROR Step 1: {}", msg));
                 self.update_worker_status(worker_id, "failed", &msg).await;
                 self.complete_worker(worker_id, Some(msg.clone())).await;
                 return Err(e);
@@ -124,16 +90,9 @@ impl ExtensionHandler {
 
         self.update_worker_status(worker_id, "downloading", "Finding extension...")
             .await;
-        log_extension_install(extension_id, "Step 2/7: Looking up extension in manifest");
 
         let ext_info = match find_extension_in_manifest(&manifest, extension_id) {
             Some(info) => {
-                if verbose {
-                    log_extension_install(
-                        extension_id,
-                        &format!("Found extension: {} (v{})", info.name, info.version.clone()),
-                    );
-                }
                 debug!(
                     "download_extension[{}]: found extension info: {:?}",
                     extension_id, info.name
@@ -143,7 +102,6 @@ impl ExtensionHandler {
             None => {
                 let msg = format!("Extension not found in manifest: {}", extension_id);
                 error!("download_extension[{}]: {}", extension_id, msg);
-                log_extension_install(extension_id, &format!("ERROR Step 2: {}", msg));
                 self.update_worker_status(worker_id, "failed", &msg).await;
                 self.complete_worker(worker_id, Some(msg.clone())).await;
                 return Err(anyhow::anyhow!(msg));
@@ -169,24 +127,16 @@ impl ExtensionHandler {
                 };
                 if let Some(ref warning) = site_warning {
                     warn!("download_extension[{}]: {}", extension_id, warning);
-                    log_extension_install(extension_id, &format!("WARN Step 2b: {}", warning));
                     self.emit_warning(worker_id, warning.clone()).await;
                 }
                 register_extension_sites(extension_id, &ext_sites);
 
         self.update_worker_status(worker_id, "downloading", "Creating directories...")
             .await;
-        log_extension_install(extension_id, "Step 3/7: Creating extension directory");
 
         let ext_dir = self.extensions_dir.join(extension_id);
         match std::fs::create_dir_all(&ext_dir) {
             Ok(()) => {
-                if verbose {
-                    log_extension_install(
-                        extension_id,
-                        &format!("Directory created: {}", ext_dir.display()),
-                    );
-                }
                 debug!(
                     "download_extension[{}]: created dir {}",
                     extension_id,
@@ -196,7 +146,6 @@ impl ExtensionHandler {
             Err(e) => {
                 let msg = format!("Failed to create directory {}: {}", ext_dir.display(), e);
                 error!("download_extension[{}]: {}", extension_id, msg);
-                log_extension_install(extension_id, &format!("ERROR Step 3: {}", msg));
                 self.update_worker_status(worker_id, "failed", &msg).await;
                 self.complete_worker(worker_id, Some(msg.clone())).await;
                 return Err(e.into());
@@ -205,7 +154,6 @@ impl ExtensionHandler {
 
         self.update_worker_status(worker_id, "downloading", "Downloading extension JS...")
             .await;
-        log_extension_install(extension_id, "Step 4/7: Downloading extension JavaScript");
 
         let script_path = match ensure_extension_script(
             &self.source_path,
@@ -220,12 +168,6 @@ impl ExtensionHandler {
         .await
         {
             Ok(path) => {
-                if verbose {
-                    log_extension_install(
-                        extension_id,
-                        &format!("Script downloaded: {}", path.display()),
-                    );
-                }
                 debug!(
                     "download_extension[{}]: script at {}",
                     extension_id,
@@ -236,7 +178,6 @@ impl ExtensionHandler {
             Err(e) => {
                 let msg = format!("Failed to download JS for {}: {}", extension_id, e);
                 error!("download_extension[{}]: {}", extension_id, msg);
-                log_extension_install(extension_id, &format!("ERROR Step 4: {}", msg));
                 self.update_worker_status(worker_id, "failed", &msg).await;
                 self.complete_worker(worker_id, Some(msg.clone())).await;
                 return Err(anyhow::anyhow!(msg));
@@ -250,14 +191,12 @@ impl ExtensionHandler {
 
         self.update_worker_status(worker_id, "downloading", "Registering extension...")
             .await;
-        log_extension_install(extension_id, "Step 5/7: Registering extension in database");
 
         let conn = match crate::db::DbConn::get(&self.pool) {
             Ok(c) => c,
             Err(e) => {
                 let msg = format!("Failed to get DB connection: {}", e);
                 error!("download_extension[{}]: {}", extension_id, msg);
-                log_extension_install(extension_id, &format!("ERROR Step 5: {}", msg));
                 self.update_worker_status(worker_id, "failed", &msg).await;
                 self.complete_worker(worker_id, Some(msg.clone())).await;
                 return Err(e);
@@ -268,18 +207,11 @@ impl ExtensionHandler {
             Some(s) => s.clone(),
             None => match SourceService::get_active_source(&conn) {
                 Ok(Some(s)) => {
-                    if verbose {
-                        log_extension_install(
-                            extension_id,
-                            &format!("Active source: {}", s.source_name),
-                        );
-                    }
                     s
                 }
                 Ok(None) => {
                     let msg = "No active source found";
                     error!("download_extension[{}]: {}", extension_id, msg);
-                    log_extension_install(extension_id, &format!("ERROR Step 5: {}", msg));
                     self.update_worker_status(worker_id, "failed", msg).await;
                     self.complete_worker(worker_id, Some(msg.to_string())).await;
                     return Err(anyhow::anyhow!(msg));
@@ -287,7 +219,6 @@ impl ExtensionHandler {
                 Err(e) => {
                     let msg = format!("Failed to get active source: {}", e);
                     error!("download_extension[{}]: {}", extension_id, msg);
-                    log_extension_install(extension_id, &format!("ERROR Step 5: {}", msg));
                     self.update_worker_status(worker_id, "failed", &msg).await;
                     self.complete_worker(worker_id, Some(msg.clone())).await;
                     return Err(e);
@@ -316,7 +247,6 @@ impl ExtensionHandler {
             Err(e) => {
                 let msg = format!("Failed to get DB connection for registration: {}", e);
                 error!("download_extension[{}]: {}", extension_id, msg);
-                log_extension_install(extension_id, &format!("ERROR Step 5b: {}", msg));
                 self.update_worker_status(worker_id, "failed", &msg).await;
                 self.complete_worker(worker_id, Some(msg.clone())).await;
                 return Err(e);
@@ -326,7 +256,6 @@ impl ExtensionHandler {
         if let Err(e) = SourceService::save_loaded_extensions(&mut conn_mut, source.id, &ext_list) {
             let msg = format!("Failed to save loaded extensions: {}", e);
             error!("download_extension[{}]: {}", extension_id, msg);
-            log_extension_install(extension_id, &format!("ERROR Step 5c: {}", msg));
             self.update_worker_status(worker_id, "failed", &msg).await;
             self.complete_worker(worker_id, Some(msg.clone())).await;
             return Err(e);
@@ -335,7 +264,6 @@ impl ExtensionHandler {
         if let Err(e) = SourceService::set_active_extension(&mut conn_mut, extension_id, true) {
             let msg = format!("Failed to set active extension: {}", e);
             error!("download_extension[{}]: {}", extension_id, msg);
-            log_extension_install(extension_id, &format!("ERROR Step 5d: {}", msg));
             self.update_worker_status(worker_id, "failed", &msg).await;
             self.complete_worker(worker_id, Some(msg.clone())).await;
             return Err(e);
@@ -364,9 +292,6 @@ impl ExtensionHandler {
         }
         drop(active_ids);
 
-        if verbose {
-            log_extension_install(extension_id, "Extension registered in memory and database");
-        }
         debug!(
             "download_extension[{}]: registered in DB and memory",
             extension_id
@@ -376,8 +301,6 @@ impl ExtensionHandler {
             .await;
         self.complete_worker(worker_id, None).await;
 
-        log_extension_install(extension_id, "=== Installation completed successfully ===");
-        info!("Extension installed successfully: {}", extension_id);
         Ok(())
     }
 

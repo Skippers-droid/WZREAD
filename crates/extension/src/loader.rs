@@ -1,7 +1,23 @@
 use crate::models::{Manifest, ManifestExtension};
 use anyhow::Result;
 use reqwest;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tracing::debug;
+
+const MANIFEST_CACHE_TTL: Duration = Duration::from_secs(120);
+
+fn manifest_cache() -> &'static Mutex<HashMap<String, (Instant, Manifest)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Manifest)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn invalidate_manifest_cache() {
+    if let Ok(mut guard) = manifest_cache().lock() {
+        guard.clear();
+    }
+}
 
 pub fn parse_manifest_body(body: &str) -> Result<Manifest> {
     if let Ok(manifest) = serde_json::from_str::<Manifest>(body) {
@@ -100,9 +116,29 @@ fn parse_keiyoushi_body(body: &str) -> Result<Manifest> {
     Ok(Manifest { extensions })
 }
 
+fn manifest_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
 pub async fn fetch_manifest(source_path: &str) -> Result<Manifest> {
     debug!("Fetching manifest from: {}", source_path);
-    let response = reqwest::get(source_path).await
+    if let Ok(guard) = manifest_cache().lock() {
+        if let Some((at, manifest)) = guard.get(source_path) {
+            if at.elapsed() < MANIFEST_CACHE_TTL {
+                return Ok(manifest.clone());
+            }
+        }
+    }
+
+    let response = manifest_client().get(source_path).send().await
         .map_err(|e| anyhow::anyhow!("Failed to connect to manifest source {}: {}. On Android, manifest sources behind Cloudflare may not be reachable without the desktop proxy transport.", source_path, e))?;
 
     if !response.status().is_success() {
@@ -115,6 +151,9 @@ pub async fn fetch_manifest(source_path: &str) -> Result<Manifest> {
         .map_err(|e| anyhow::anyhow!("Failed to read manifest body from {}: {}", source_path, e))?;
     let manifest = parse_manifest_body(&body)
         .map_err(|e| anyhow::anyhow!("Failed to parse manifest from {}: {}", source_path, e))?;
+    if let Ok(mut guard) = manifest_cache().lock() {
+        guard.insert(source_path.to_string(), (Instant::now(), manifest.clone()));
+    }
     Ok(manifest)
 }
 

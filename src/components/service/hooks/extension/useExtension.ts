@@ -117,14 +117,18 @@ export function browseExtensions(
   page?: number,
   kind?: string,
 ): Promise<any> {
-  return socketRequest<any>('extension.browse', {
+  return socketRequest<any>(
+    'extension.browse',
+    {
       extension_id,
       query_type: query_type ?? null,
       queryType: query_type ?? null,
       query: query ?? null,
       page: page ?? 1,
       kind: kind ?? null,
-    });
+    },
+    120000,
+  );
 }
 
 export function fetchExtensionPagination(

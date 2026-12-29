@@ -100,6 +100,59 @@ pub(crate) async fn dispatch(
     }
 }
 
+pub(crate) async fn purge_extension_cache(pool: &DbPool) -> Result<Vec<String>, String> {
+    let registered: Vec<String> = {
+        let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .conn()
+            .prepare("SELECT extension_id FROM loaded_extension WHERE extension_id IS NOT NULL")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(|row| row.ok()).collect()
+    };
+
+    let mut known = std::collections::HashSet::new();
+    for id in registered {
+        let trimmed = id.trim();
+        known.insert(crate::extension::loader::sanitize_dir_name(trimmed));
+        for prefix in ["tachiyomi:", "mihon:"] {
+            if let Some(bare) = trimmed.strip_prefix(prefix) {
+                known.insert(crate::extension::loader::sanitize_dir_name(bare));
+            }
+        }
+    }
+
+    let Some(dir) = crate::paths::extensions_dir() else {
+        return Ok(Vec::new());
+    };
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if known.contains(&name) {
+            continue;
+        }
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => removed.push(name),
+            Err(e) => {
+                tracing::warn!("Failed to remove cached extension {}: {}", name, e);
+            }
+        }
+    }
+    removed.sort();
+    Ok(removed)
+}
+
 pub(crate) async fn browse_with(
     pool: &DbPool,
     bus: &Arc<ExtensionBus>,

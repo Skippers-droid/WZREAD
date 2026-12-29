@@ -5,7 +5,6 @@ import {
   Box,
   Paper,
   Typography,
-  Chip,
   CircularProgress,
   Alert,
   Card,
@@ -172,28 +171,6 @@ export function SourcesTab() {
                 <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold' }}>
                   {source.source_name}
                 </Typography>
-                {isActive && (
-                  <Chip
-                    label="Active Source"
-                    size="small"
-                    sx={{
-                      bgcolor: `${theme.palette.primary.main}33`,
-                      color: theme.palette.primary.main,
-                      fontSize: '0.65rem',
-                      height: 20,
-                    }}
-                  />
-                )}
-                <Chip
-                  label={`${activeExtensionIds.length} active`}
-                  size="small"
-                  sx={{
-                    bgcolor: `${theme.palette.primary.main}33`,
-                    color: theme.palette.primary.main,
-                    fontSize: '0.65rem',
-                    height: 20,
-                  }}
-                />
               </Box>
             </Box>
 

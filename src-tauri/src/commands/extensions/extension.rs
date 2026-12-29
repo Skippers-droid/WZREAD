@@ -641,7 +641,10 @@ pub(crate) async fn download_extension_with(
     let worker_id = handler.create_download_worker(&extension_id).await;
 
 
-    let _ = handler.download_extension(&extension_id, &worker_id, Some(&source)).await;
+    handler
+        .download_extension(&extension_id, &worker_id, Some(&source))
+        .await
+        .map_err(|e| format!("Failed to download extension: {e}"))?;
 
     Ok(json!({
         "success": true,

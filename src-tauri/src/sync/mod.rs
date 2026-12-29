@@ -1,6 +1,7 @@
 pub mod change;
 pub mod db;
 pub mod device;
+pub mod exchange;
 pub mod framing;
 pub mod hlc;
 pub mod merge;
@@ -12,15 +13,17 @@ pub use change::{
     change_id, deletion, tombstone, upsert, ChangeOp, ChangeRecord, DeletionTombstone,
 };
 pub use device::{device_id, generate_device_id, nonce_suffix, set_device_id};
-pub use framing::{frame, split_frames, unframe, FRAME_VERSION, HEADER_LEN};
+pub use exchange::{apply_sync_payload, build_sync_payload, host_exchange};
+pub use framing::{recv_json, send_json, MAX_SYNC_PAYLOAD_BYTES};
 pub use hlc::{is_newer, next_changed_at};
 pub use merge::{merge_changes, MergeResult, RecordKey, SyncState};
 pub use pairing::{
-    mac, run_pairing_host, run_pairing_joiner, verify_mac, PairMsg, PairingRole, PairingSession,
+    exchange_shares_host, exchange_shares_joiner, generate_code, mac, read_sync_payload,
+    verify_mac, write_sync_payload, PairMsg, PairingRole, PairingSession, SyncMsg,
 };
 pub use sessions::{
-    accept_loop, get_session, next_session_id, register_session, start_mdns_advertiser, HostState,
-    JsonService, SyncSession, SyncSessionState,
+    accept_loop, get_session, next_session_id, register_session, remove_session,
+    start_mdns_advertiser, HostState, JsonService, SyncSession, SyncSessionState,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -38,12 +41,10 @@ pub enum SyncError {
     InvalidPairingCode,
     #[error("protocol mismatch: local {local}, remote {remote}")]
     ProtocolMismatch { local: u32, remote: u32 },
-    #[error("framing error: {0}")]
-    Framing(String),
+    #[error("transport error: {0}")]
+    Transport(String),
     #[error("encryption error: {0}")]
     Encryption(String),
     #[error("merge error: {0}")]
     Merge(String),
-    #[error("transport error: {0}")]
-    Transport(String),
 }

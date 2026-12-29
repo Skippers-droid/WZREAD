@@ -120,6 +120,7 @@ pub(crate) async fn dispatch_operation(
         | "get_extension_by_id"
         | "set_active_extension"
         | "uninstall_extension" => sources_event::dispatch(&operation, &payload, &pool, &bus).await,
+        "delete_unregistered_extensions" => extension_event::purge_extension_cache(&pool).await.map(|removed| json!({ "removed": removed })),
         "get_pagination_extensions"
         | "get_episode_streams"
         | "get_novel_chapter"
@@ -127,14 +128,18 @@ pub(crate) async fn dispatch_operation(
         | "download_extension" => {
             extension_event::dispatch(&operation, &payload, &pool, &bus).await
         }
-        "get_all_comics" | "save_comic" | "get_comic_details" | "delete_comic" | "save_tag"
-        | "delete_tag" | "reorder_tags" => {
+        "get_all_comics" | "get_library_comics" | "save_comic" | "get_comic_details" | "delete_comic" | "save_tag"
+        | "delete_tag" | "reorder_tags" | "updates.latest" => {
             comics_event::dispatch(&operation, &payload, &pool, &bus).await
         }
-        "get_cached_chapter_images" | "delete_chapter_download" => {
+        "get_cached_chapter_images"
+        | "delete_chapter_download"
+        | "chapter.download"
+        | "chapter.downloads" => {
             chapters_event::dispatch(&operation, &payload, &pool, &bus).await
         }
-        "get_reading_history"
+        "reading_history"
+        | "get_reading_history"
         | "get_reading_history_ext"
         | "get_last_read_ext"
         | "get_chapter_history_ext"

@@ -96,7 +96,7 @@ export function ExtensionCard({
       <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
         {isDownloading ? (
           <Button size="small" variant="contained" disabled sx={{ minWidth: 80 }}>
-            <CircularProgress size={20} sx={{ color: theme.palette.primary.contrastText }} />
+            <CircularProgress size={20} sx={{ color: '#ffffff' }} />
           </Button>
         ) : isActive ? (
           <>

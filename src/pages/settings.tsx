@@ -22,7 +22,10 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DownloadIcon from '@mui/icons-material/Download';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
+import LogoutIcon from '@mui/icons-material/Logout';
 import { SourceForm, ThemeForm, AdvanceForm, FontsLanguageForm, DownloadQueueForm, BackupRestoreForm, UnmigratedComics } from '~/components';
+import { isTauriRuntime } from '~/api/runtime';
+import { logoutAccount } from '~/api/account';
 import { TagsTab } from '~/components/ui/layout/tabs/TagsTab';
 
 type SettingsCategory =
@@ -87,7 +90,7 @@ export function Settings() {
 
       {activeCategory === 'backup_migration' && (
         <>
-          <BackupRestoreForm />
+          {isTauriRuntime() && <BackupRestoreForm />}
           <UnmigratedComics />
         </>
       )}
@@ -95,12 +98,12 @@ export function Settings() {
   );
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh' }}>
-      <CssBaseline />
-      <Box component="main" sx={{ flexGrow: 1, p: 3 }}>
+      <Box data-ui="page.settings" sx={{ display: 'flex', minHeight: '100vh' }}>
+        <CssBaseline />
+      <Box sx={{ flexGrow: 1, p: { xs: 1, sm: 3 }, minWidth: 0 }}>
         <Toolbar />
 
-        <Container maxWidth="xl" sx={{ display: 'flex', gap: 3, height: '100%' }}>
+        <Container maxWidth="xl" sx={{ display: { xs: 'block', lg: 'flex' }, gap: { xs: 0, sm: 3 }, height: { xs: 'auto', lg: '100%' }, px: { xs: 0.5, sm: 2 }, overflow: 'visible' }}>
           <Box sx={{ display: { xs: mobileCategory === null ? 'block' : 'none', lg: 'none' }, flex: 1, minWidth: 0 }}>
             <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold', mb: 2 }}>
               {t('settings.title')}
@@ -138,11 +141,24 @@ export function Settings() {
                   </ListItemButton>
                 );
               })}
-            </List>
-          </Box>
+                          </List>
+                          <Button
+                            startIcon={<LogoutIcon fontSize="small" />}
+                            onClick={() => void logoutAccount()}
+                            sx={{
+                              mt: 2,
+                              textTransform: 'none',
+                              color: theme.palette.text.secondary,
+                              justifyContent: 'flex-start',
+                              '&:hover': { color: theme.palette.error.main, bgcolor: theme.palette.action.hover },
+                            }}
+                          >
+                            Log out
+                          </Button>
+                        </Box>
 
-          <Box sx={{
-            width: 220,
+                        <Box sx={{
+                          width: 220,
             flexShrink: 0,
             display: { xs: 'none', lg: 'flex' },
             flexDirection: 'column',
@@ -191,18 +207,39 @@ export function Settings() {
                   </ListItem>
                 );
               })}
-            </List>
-          </Box>
+                          </List>
+                          <Button
+                            startIcon={<LogoutIcon fontSize="small" />}
+                            onClick={() => void logoutAccount()}
+                            sx={{
+                              mt: 1,
+                              mb: 2,
+                              textTransform: 'none',
+                              color: theme.palette.text.secondary,
+                              justifyContent: 'flex-start',
+                              '&:hover': { color: theme.palette.error.main, bgcolor: theme.palette.action.hover },
+                            }}
+                          >
+                            Log out
+                          </Button>
+                        </Box>
 
-          <Box sx={{ flex: 1, overflow: 'auto', p: 2, minWidth: 0, display: { xs: mobileCategory === null ? 'none' : 'block', lg: 'block' } }}>
-            <Box sx={{ display: { xs: 'block', lg: 'none' } }}>
+                        <Box sx={{ flex: 1, p: { xs: 1, sm: 2 }, minWidth: 0, display: { xs: mobileCategory === null ? 'none' : 'block', lg: 'block' } }}>
+            <Box sx={{ display: { xs: 'flex', lg: 'none' }, alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1 }}>
               <Button
                 startIcon={<ArrowBackIcon />}
                 onClick={() => setMobileCategory(null)}
-                sx={{ textTransform: 'none', color: theme.palette.text.primary, mb: 1, px: 1 }}
+                sx={{ textTransform: 'none', color: theme.palette.text.primary, px: 1 }}
               >
                 {t('common.back')}
               </Button>
+              <Typography
+                variant="subtitle1"
+                noWrap
+                sx={{ color: theme.palette.text.secondary, fontWeight: 600, textAlign: 'right', minWidth: 0 }}
+              >
+                {t(`settings.${activeCategory}` as const)}
+              </Typography>
             </Box>
             {categoryContent}
           </Box>

@@ -8,12 +8,10 @@ import {
   deleteSource,
   fetchSources,
   fetchAllSettings,
-  invalidateAllSettingsCache,
-  invokeEvent,
-  setSetting,
+    invalidateAllSettingsCache,
+    setSetting,
   TrackerInfo,
 } from '~/components'
-import { invoke } from '@tauri-apps/api/core'
 import { socket } from '~/api/socket'
 import {
   Box,
@@ -30,16 +28,11 @@ import {
   ListItemText,
   ListItemSecondaryAction,
   Snackbar,
-  Switch,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  ListItemButton,
+    ListItemButton,
   useTheme,
 } from '@mui/material'
 
@@ -75,27 +68,26 @@ export function SourceForm() {
     staleTime: 60 * 1000,
   })
 
-  const [ttsProvider, setTtsProvider] = useState<'browser' | 'api'>('browser')
-  const [ttsMode, setTtsMode] = useState<'whole' | 'one-by-one'>('one-by-one')
-  const [ttsApiUrl, setTtsApiUrl] = useState('')
-  const [ttsModel, setTtsModel] = useState('')
-  const [ttsApiKey, setTtsApiKey] = useState('')
-  const [ttsCustomFields, setTtsCustomFields] = useState('')
-  const [ttsSaving, setTtsSaving] = useState(false)
+
 
   const [syncEnabled, setSyncEnabled] = useState(false)
   const [syncPort, setSyncPort] = useState('0')
   const [syncStatus, setSyncStatus] = useState<any>(null)
   const [syncBusy, setSyncBusy] = useState(false)
+  const [syncHostUrl, setSyncHostUrl] = useState('')
+  const [syncPairingCode, setSyncPairingCode] = useState('')
+  const [connectAddress, setConnectAddress] = useState('')
+  const [connectCode, setConnectCode] = useState('')
+  const [connectBusy, setConnectBusy] = useState(false)
 
   const refreshSyncStatus = useCallback(async () => {
     try {
-      const status =
-        (await socket.request<any>('sync.status').catch(() => null)) ??
-        (await invoke<any>('sync_status'))
+      const status = await socket.request<any>('sync.status')
       setSyncStatus(status)
       setSyncEnabled(Boolean(status?.is_host))
       if (status?.host_port) setSyncPort(String(status.host_port))
+      setSyncHostUrl(typeof status?.host_url === 'string' ? status.host_url : '')
+      setSyncPairingCode(typeof status?.pairing_code === 'string' ? status.pairing_code : '')
     } catch {
       setSyncStatus(null)
     }
@@ -120,13 +112,15 @@ export function SourceForm() {
     try {
       const parsed = Number(portValue)
       const port = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
-      const result = await invoke<any>('sync_start_host', { port })
+      const result = await socket.request<any>('sync.start_host', { port })
       await setSetting('sync_port', result?.port ?? port)
       await setSetting('sync_enabled', true)
       setSyncPort(String(result?.port ?? port))
       setSyncEnabled(true)
+      setSyncHostUrl(typeof result?.host_url === 'string' ? result.host_url : '')
+      setSyncPairingCode(typeof result?.pairing_code === 'string' ? result.pairing_code : '')
       await refreshSyncStatus()
-      setSnackbar({ open: true, message: `Sync host started on port ${result?.port}`, severity: 'success' })
+      setSnackbar({ open: true, message: `Sync host started at ${result?.host_url ?? result?.port}`, severity: 'success' })
     } catch (error) {
       setSnackbar({
         open: true,
@@ -138,10 +132,35 @@ export function SourceForm() {
     }
   }
 
+  const connectToHost = async () => {
+    if (!connectAddress.trim() || connectCode.trim().length !== 6) return
+    setConnectBusy(true)
+    try {
+      const result = await socket.request<any>('sync.connect', {
+        peer_address: connectAddress.trim(),
+        code: connectCode.trim(),
+      })
+      await refreshSyncStatus()
+      setSnackbar({
+        open: true,
+        message: `Synced with host: ${result?.applied ?? 0} applied, ${result?.skipped ?? 0} skipped`,
+        severity: 'success',
+      })
+    } catch (error) {
+      setSnackbar({
+        open: true,
+        message: (error as Error).message || 'Failed to connect to sync host',
+        severity: 'error',
+      })
+    } finally {
+      setConnectBusy(false)
+    }
+  }
+
   const stopSyncHost = async () => {
     setSyncBusy(true)
     try {
-      await invoke('sync_stop_host')
+      await socket.request('sync.stop_host', {})
       await setSetting('sync_enabled', false)
       setSyncEnabled(false)
       await refreshSyncStatus()
@@ -154,81 +173,6 @@ export function SourceForm() {
       })
     } finally {
       setSyncBusy(false)
-    }
-  }
-
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const all = await fetchAllSettings()
-        if (cancelled) return
-        if (all?.tts_provider === 'api' || all?.tts_provider === 'browser') setTtsProvider(all.tts_provider)
-        if (all?.tts_mode === 'whole' || all?.tts_mode === 'one-by-one') setTtsMode(all.tts_mode)
-        if (all?.tts_api_url) setTtsApiUrl(String(all.tts_api_url))
-        if (all?.tts_model) setTtsModel(String(all.tts_model))
-        if (all?.tts_api_key) setTtsApiKey(String(all.tts_api_key))
-        if (all?.tts_custom_fields) {
-          // Custom fields are extra speech-API request fields only.
-          // Drop frontend reading-setting keys if a legacy row stored a
-          // novel-settings blob here (backend also strips them on save
-          // and when calling the speech API). Keep in sync with
-          // FRONTEND_READING_SETTING_KEYS in src-tauri/src/commands/tts.rs.
-          const raw = all.tts_custom_fields
-          const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
-          try {
-            const parsed = JSON.parse(text)
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              const frontendKeys = ['fontSize', 'lineHeight', 'paragraphSpacing', 'preset', 'readingRuler', 'spacing', 'input', 'model']
-              const cleaned = Object.fromEntries(Object.entries(parsed).filter(([k]) => !frontendKeys.includes(k)))
-              setTtsCustomFields(Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : '')
-            } else {
-              setTtsCustomFields(text)
-            }
-          } catch {
-            setTtsCustomFields(text)
-          }
-        }
-      } catch {}
-    })()
-    return () => { cancelled = true }
-  }, [])
-
-  const handleSaveTts = async () => {
-    if (ttsProvider === 'api' && (!ttsApiUrl.trim() || !ttsModel.trim())) {
-      setSnackbar({ open: true, message: 'API URL and Model are required for the API service', severity: 'error' })
-      return
-    }
-    const custom = ttsCustomFields.trim()
-    if (custom) {
-      try {
-        const parsed = JSON.parse(custom)
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
-      } catch {
-        setSnackbar({ open: true, message: 'Custom fields must be a valid JSON object', severity: 'error' })
-        return
-      }
-    }
-    try {
-      setTtsSaving(true)
-      await invokeEvent('set_tts_settings', {
-        provider: ttsProvider,
-        mode: ttsMode,
-        api_url: ttsApiUrl.trim(),
-        model: ttsModel.trim(),
-        api_key: ttsApiKey.trim(),
-        custom_fields: custom,
-      })
-      invalidateAllSettingsCache()
-      setSnackbar({ open: true, message: 'Text-to-Speech settings saved', severity: 'success' })
-    } catch (error) {
-      setSnackbar({
-        open: true,
-        message: (error as Error).message || 'Failed to save Text-to-Speech settings',
-        severity: 'error',
-      })
-    } finally {
-      setTtsSaving(false)
     }
   }
 
@@ -281,9 +225,8 @@ export function SourceForm() {
         message: `Source "${name}" deleted successfully`,
         severity: 'success',
       })
-      queryClient.setQueryData(['sources'], (prev: any[] | undefined) =>
-        (prev || []).filter((item: any) => item.id !== id)
-      )
+      queryClient.invalidateQueries({ queryKey: ['sources'] })
+      queryClient.refetchQueries({ queryKey: ['sources'] })
       queryClient.invalidateQueries({ queryKey: ['extensions'] })
     } catch (error) {
       setSnackbar({
@@ -462,13 +405,19 @@ export function SourceForm() {
                                 color: theme.palette.primary.main,
                                 fontSize: '0.7rem',
                                 height: 20,
+                                display: { xs: 'none', sm: 'inline-flex' },
                               }}
                             />
                           )}
                         </Box>
                       }
                       secondary={
-                        <Typography variant="body2" component="span" sx={{ color: theme.palette.text.secondary }}>
+                        <Typography
+                          variant="body2"
+                          component="span"
+                          noWrap
+                          sx={{ color: theme.palette.text.secondary, display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                        >
                           {source.source_link}
                         </Typography>
                       }
@@ -552,27 +501,13 @@ export function SourceForm() {
                           </Typography>
                         }
                         secondary={
-                          <Typography variant="body2" sx={{ color: theme.palette.text.secondary }}>
-                            {info.base_url}
-                          </Typography>
+                          info.configured ? undefined : (
+                            <Typography variant="body2" sx={{ color: theme.palette.warning.main }}>
+                              Not configured
+                            </Typography>
+                          )
                         }
                       />
-                      <ListItemSecondaryAction>
-                        <Chip
-                          label={info.configured ? 'Configured' : 'Not configured'}
-                          size="small"
-                          sx={{
-                            bgcolor: info.configured
-                              ? `${theme.palette.success.main}33`
-                              : `${theme.palette.warning.main}33`,
-                            color: info.configured
-                              ? theme.palette.success.main
-                              : theme.palette.warning.main,
-                            fontSize: '0.7rem',
-                            height: 20,
-                          }}
-                        />
-                      </ListItemSecondaryAction>
                     </ListItemButton>
                   ))
                 ) : (
@@ -605,57 +540,94 @@ export function SourceForm() {
           Sync
         </Typography>
         <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: 2 }}>
-          Sync reading history and library changes with your other devices over the local network.
+          Share reading history and library changes with your other devices over the local network.
         </Typography>
 
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-          <Box>
-            <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
-              Enable sync
-            </Typography>
-            <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-              {syncEnabled
-                ? `Hosting on port ${syncStatus?.host_port ?? syncPort}`
-                : 'Start hosting to let paired devices sync with this device'}
-            </Typography>
+        <Box sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 1, p: 2, mb: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+                Start sync
+              </Typography>
+              <Typography variant="caption" sx={{ color: theme.palette.text.secondary, display: 'block' }}>
+                {syncEnabled
+                  ? 'Hosting on your local network'
+                  : 'Host this library so your other devices can connect and sync'}
+              </Typography>
+            </Box>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+              {!syncEnabled && (
+                <TextField
+                  label="Port (0 = automatic)"
+                  type="number"
+                  size="small"
+                  value={syncPort}
+                  onChange={(e) => setSyncPort(e.target.value)}
+                  inputProps={{ min: 0, max: 65535 }}
+                  sx={{ width: 150 }}
+                />
+              )}
+              <Button
+                variant="outlined"
+                disabled={syncBusy}
+                onClick={() => {
+                  if (syncEnabled) void stopSyncHost()
+                  else void startSyncHost(syncPort)
+                }}
+              >
+                {syncBusy ? <CircularProgress size={20} /> : syncEnabled ? 'Stop' : 'Start sync'}
+              </Button>
+            </Box>
           </Box>
-          <Switch
-            checked={syncEnabled}
-            disabled={syncBusy}
-            onChange={(_, checked) => {
-              if (checked) void startSyncHost(syncPort)
-              else void stopSyncHost()
-            }}
-            sx={{ color: syncEnabled ? theme.palette.primary.main : theme.palette.text.secondary }}
-          />
+
+          {syncEnabled && (
+            <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+              <Typography variant="body2" sx={{ color: theme.palette.text.secondary, wordBreak: 'break-all' }}>
+                Host link: {syncHostUrl || syncStatus?.host_url || `${syncStatus?.host_port ?? syncPort}`}
+              </Typography>
+              <Typography variant="body2" sx={{ color: theme.palette.text.secondary }}>
+                Pairing code: <Box component="span" sx={{ color: theme.palette.primary.main, fontWeight: 700, letterSpacing: 2 }}>{syncPairingCode || syncStatus?.pairing_code || '------'}</Box>
+              </Typography>
+              <Typography variant="caption" sx={{ color: theme.palette.text.disabled }}>
+                On your other device, open Settings &gt; Sources &gt; Connect and enter this link and code. Only devices on the same network can reach it.
+              </Typography>
+            </Box>
+          )}
         </Box>
 
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 2 }}>
-          <TextField
-            label="Port (0 = automatic)"
-            type="number"
-            size="small"
-            value={syncPort}
-            onChange={(e) => setSyncPort(e.target.value)}
-            inputProps={{ min: 0, max: 65535 }}
-            sx={{ width: 180 }}
-          />
-          <Button
-            variant="outlined"
-            disabled={syncBusy}
-            onClick={() => {
-              if (syncEnabled) {
-                void stopSyncHost().then(() => startSyncHost(syncPort))
-              } else {
-                void startSyncHost(syncPort)
-              }
-            }}
-          >
-            {syncBusy ? <CircularProgress size={20} /> : syncEnabled ? 'Restart' : 'Start'}
-          </Button>
-          <Button variant="outlined" disabled={syncBusy} onClick={() => void refreshSyncStatus()}>
-            Refresh
-          </Button>
+        <Box sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 1, p: 2, mb: 2 }}>
+          <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+            Connect
+          </Typography>
+          <Typography variant="caption" sx={{ color: theme.palette.text.secondary, display: 'block', mb: 1.5 }}>
+            Connect to a device that is hosting sync and exchange data now.
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <TextField
+              label="Host address"
+              size="small"
+              placeholder="192.168.1.10:8443"
+              value={connectAddress}
+              onChange={(e) => setConnectAddress(e.target.value)}
+              sx={{ flex: 1, minWidth: 180 }}
+            />
+            <TextField
+              label="Pairing code"
+              size="small"
+              placeholder="123456"
+              type="number"
+              value={connectCode}
+              onChange={(e) => setConnectCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              sx={{ width: 130 }}
+            />
+            <Button
+              variant="outlined"
+              disabled={connectBusy || !connectAddress.trim() || connectCode.trim().length !== 6}
+              onClick={() => void connectToHost()}
+            >
+              {connectBusy ? <CircularProgress size={20} /> : 'Connect'}
+            </Button>
+          </Box>
         </Box>
 
         {syncStatus && (
@@ -673,94 +645,7 @@ export function SourceForm() {
         )}
       </Paper>
 
-      <Paper
-        elevation={0}
-        sx={{
-          p: 3,
-          mb: 3,
-          bgcolor: theme.palette.glass.main, backdropFilter: 'blur(18px) saturate(140%)',
-          borderRadius: 2,
-          border: `1px solid ${theme.palette.divider}`,
-        }}
-      >
-        <Typography variant="h5" sx={{ color: theme.palette.text.primary, fontWeight: 'bold', mb: 1 }}>
-          Text-to-Speech
-        </Typography>
-        <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: 3 }}>
-          Default uses your browser's built-in voices. Choose API to read novels aloud through a custom TTS endpoint.
-        </Typography>
-
-        <FormControl fullWidth sx={{ mb: 2 }}>
-          <InputLabel>Service</InputLabel>
-          <Select
-            value={ttsProvider}
-            label="Service"
-            onChange={(e) => setTtsProvider(e.target.value as 'browser' | 'api')}
-          >
-            <MenuItem value="browser">Browser (built-in)</MenuItem>
-            <MenuItem value="api">API</MenuItem>
-          </Select>
-        </FormControl>
-
-        {ttsProvider === 'api' && (
-          <>
-            <FormControl fullWidth sx={{ mb: 2 }}>
-              <InputLabel>Send Mode</InputLabel>
-              <Select
-                value={ttsMode}
-                label="Send Mode"
-                onChange={(e) => setTtsMode(e.target.value as 'whole' | 'one-by-one')}
-              >
-                <MenuItem value="one-by-one">One by one</MenuItem>
-                <MenuItem value="whole">Whole chapter</MenuItem>
-              </Select>
-            </FormControl>
-            <TextField
-              fullWidth
-              label="API URL"
-              placeholder="https://api.example.com/v1/audio/speech"
-              value={ttsApiUrl}
-              onChange={(e) => setTtsApiUrl(e.target.value)}
-              sx={{ mb: 2 }}
-            />
-            <TextField
-              fullWidth
-              label="Model"
-              placeholder="tts-1"
-              value={ttsModel}
-              onChange={(e) => setTtsModel(e.target.value)}
-              sx={{ mb: 2 }}
-            />
-            <TextField
-              fullWidth
-              label="API Key"
-              type="password"
-              helperText="Leave blank to keep the saved key"
-              value={ttsApiKey}
-              onChange={(e) => setTtsApiKey(e.target.value)}
-              sx={{ mb: 2 }}
-            />
-            <TextField
-              fullWidth
-              label="Custom fields (JSON)"
-              placeholder='{"voice": "alloy"}'
-              helperText="Extra JSON fields merged into every TTS request"
-              multiline
-              minRows={3}
-              value={ttsCustomFields}
-              onChange={(e) => setTtsCustomFields(e.target.value)}
-            />
-          </>
-        )}
-
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2 }}>
-          <Button variant="contained" onClick={handleSaveTts} disabled={ttsSaving}>
-            {ttsSaving ? <CircularProgress size={20} /> : 'Save'}
-          </Button>
-        </Box>
-      </Paper>
-
-      <Dialog
+            <Dialog
         open={trackerDialogOpen}
         onClose={() => setTrackerDialogOpen(false)}
         maxWidth="sm"

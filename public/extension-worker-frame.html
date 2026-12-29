@@ -1,0 +1,146 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; form-action 'none'; base-uri 'none';"
+    />
+    <title>WZREAD extension sandbox</title>
+  </head>
+  <body>
+    <script>
+      (function () {
+        var moduleCache = {};
+        var currentExtensionId = null;
+        var pendingFetches = {};
+        var fetchSeq = 0;
+
+        function post(message) {
+          message.__wzreadFrame = true;
+          window.parent.postMessage(message, '*');
+        }
+
+        function requireStub(name) {
+          throw new Error("require('" + name + "') is not available in the extension sandbox");
+        }
+
+        function loadExtension(extensionId, script) {
+          currentExtensionId = extensionId;
+          if (moduleCache[extensionId]) return moduleCache[extensionId];
+          var module = { exports: {} };
+          var wrapper = new Function('module', 'exports', 'require', script);
+          wrapper.call(undefined, module, module.exports, requireStub);
+          var client = module.exports.default || module.exports;
+          if (!client || typeof client.call !== 'function') {
+            throw new Error("Extension '" + extensionId + "' does not export a callable client");
+          }
+          moduleCache[extensionId] = client;
+          return client;
+        }
+
+        function base64ToBytes(b64) {
+          var binary = atob(b64);
+          var bytes = new Uint8Array(binary.length);
+          for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          return bytes;
+        }
+
+        function normalizeHeaders(init) {
+          var out = {};
+          var headers = init && init.headers;
+          if (!headers) return out;
+          if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+            headers.forEach(function (value, key) {
+              out[key] = value;
+            });
+          } else if (Array.isArray(headers)) {
+            for (var i = 0; i < headers.length; i++) {
+              var pair = headers[i];
+              if (Array.isArray(pair) && pair.length >= 2) out[String(pair[0])] = String(pair[1]);
+            }
+          } else if (typeof headers === 'object') {
+            for (var key in headers) {
+              if (Object.prototype.hasOwnProperty.call(headers, key)) out[key] = String(headers[key]);
+            }
+          }
+          return out;
+        }
+
+        function proxiedFetch(input, init) {
+          init = init || {};
+          var url = typeof input === 'string' ? input : input && input.url;
+          if (!url) return Promise.reject(new TypeError('Failed to fetch: invalid URL'));
+          fetchSeq += 1;
+          var id = 'frame_fetch_' + fetchSeq + '_' + Math.random().toString(36).slice(2, 8);
+          var opts = {
+            method: String(init.method || (input && input.method) || 'GET').toUpperCase(),
+            headers: normalizeHeaders(init.headers !== undefined ? init.headers : input && input.headers),
+          };
+          if (init.body !== undefined && init.body !== null) opts.body = String(init.body);
+          if (typeof init.timeoutMs === 'number') opts.timeoutMs = init.timeoutMs;
+          return new Promise(function (resolve, reject) {
+            pendingFetches[id] = { resolve: resolve, reject: reject };
+            post({
+              type: 'fetch-request',
+              id: id,
+              extension_id: currentExtensionId,
+              url: url,
+              opts: opts,
+            });
+          });
+        }
+
+        window.fetch = proxiedFetch;
+
+        window.addEventListener('message', function (event) {
+          var data = event.data;
+          if (!data || data.__wzreadFrame !== true) return;
+
+          if (data.type === 'fetch-response') {
+            var pending = pendingFetches[data.id];
+            if (!pending) return;
+            delete pendingFetches[data.id];
+            if (data.error) {
+              pending.reject(new TypeError(data.error));
+              return;
+            }
+            try {
+              var status = typeof data.status === 'number' ? data.status : 200;
+              var bodyless = status === 204 || status === 205 || status === 304;
+              var bytes = !bodyless && data.body ? base64ToBytes(data.body) : null;
+              pending.resolve(
+                new Response(bytes, {
+                  status: status,
+                  statusText: data.statusText || '',
+                  headers: data.headers || {},
+                })
+              );
+            } catch (err) {
+              pending.reject(new TypeError((err && err.message) || 'Failed to build fetch response'));
+            }
+            return;
+          }
+
+          if (data.type === 'execute') {
+            (async function () {
+              try {
+                var script = data.script;
+                if (script) loadExtension(data.extension_id, script);
+                var client = moduleCache[data.extension_id];
+                if (!client) throw new Error("Extension '" + data.extension_id + "' is not loaded");
+                var params = Array.isArray(data.params) ? data.params : [];
+                var result = await client.call(data.method, params);
+                post({ type: 'result', id: data.id, result: result === undefined ? null : result });
+              } catch (err) {
+                post({ type: 'result', id: data.id, error: (err && err.message) || String(err) });
+              }
+            })();
+          }
+        });
+
+        post({ type: 'ready' });
+      })();
+    </script>
+  </body>
+</html>

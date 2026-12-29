@@ -4,11 +4,9 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
 use super::framing;
-use super::sessions::next_session_id;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -32,14 +30,12 @@ pub enum PairingRole {
 }
 
 impl PairingSession {
-    pub fn new_host() -> Result<(Self, String)> {
-        let code = generate_code();
-        let s = Self::new(PairingRole::Host, code.clone())?;
-        Ok((s, code))
-    }
-
     pub fn new_joiner(code: String) -> Result<Self> {
         Self::new(PairingRole::Joiner, code)
+    }
+
+    pub fn from_code(code: String) -> Result<Self> {
+        Self::new(PairingRole::Host, code)
     }
 
     fn new(role: PairingRole, code: String) -> Result<Self> {
@@ -113,7 +109,7 @@ impl PairingSession {
     }
 }
 
-fn generate_code() -> String {
+pub fn generate_code() -> String {
     let mut out = String::with_capacity(CODE_LEN);
     for _ in 0..CODE_LEN {
         out.push(char::from_digit(rand::random::<u32>() % 10, 10).unwrap_or('0'));
@@ -154,53 +150,64 @@ pub enum PairMsg {
     Share { share: Vec<u8> },
 }
 
-pub async fn run_pairing_host(addr: std::net::SocketAddr) -> Result<(u64, String), anyhow::Error> {
-    let (mut session, code) = PairingSession::new_host()?;
-    let my_share = session.my_share_bytes();
-
-    let mut stream = TcpStream::connect(addr).await?;
-    let framed = framing::frame(&PairMsg::Share { share: my_share })?;
-    stream.write_all(&framed).await?;
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
-    let peer: PairMsg =
-        serde_json::from_slice(&body).map_err(|e| anyhow::anyhow!("invalid peer msg: {}", e))?;
-    let peer_share = match peer {
-        PairMsg::Share { share } => share,
-    };
-
-    let _shared_key = session.complete(&peer_share)?;
-    let sid = next_session_id();
-    Ok((sid, code))
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum SyncMsg {
+    Payload { encrypted: String },
 }
 
-pub async fn run_pairing_joiner(
-    addr: std::net::SocketAddr,
-    code: &str,
-) -> Result<(u64, Vec<u8>), anyhow::Error> {
-    let mut session = PairingSession::new_joiner(code.to_string())?;
-    let my_share = session.my_share_bytes();
+pub async fn exchange_shares_host<S>(stream: &mut S, code: &str) -> Result<Vec<u8>, anyhow::Error>
+where
+    S: AsyncReadExt + AsyncWriteExt + Unpin,
+{
+    let mut session = PairingSession::from_code(code.to_string())?;
+    let joiner: PairMsg = framing::recv_json(stream).await?;
+    let joiner_share = match joiner {
+        PairMsg::Share { share } => share,
+    };
 
-    let mut stream = TcpStream::connect(addr).await?;
-    let framed = framing::frame(&PairMsg::Share { share: my_share })?;
-    stream.write_all(&framed).await?;
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
-    let peer: PairMsg =
-        serde_json::from_slice(&body).map_err(|e| anyhow::anyhow!("invalid peer msg: {}", e))?;
+    framing::send_json(stream, &PairMsg::Share {
+        share: session.my_share_bytes(),
+    })
+    .await?;
+
+    let key = session.complete(&joiner_share)?;
+    Ok(key)
+}
+
+pub async fn exchange_shares_joiner<S>(
+    stream: &mut S,
+    code: &str,
+) -> Result<Vec<u8>, anyhow::Error>
+where
+    S: AsyncReadExt + AsyncWriteExt + Unpin,
+{
+    let mut session = PairingSession::new_joiner(code.to_string())?;
+    framing::send_json(stream, &PairMsg::Share {
+        share: session.my_share_bytes(),
+    })
+    .await?;
+
+    let peer: PairMsg = framing::recv_json(stream).await?;
     let peer_share = match peer {
         PairMsg::Share { share } => share,
     };
 
-    let _shared_key = session.complete(&peer_share)?;
-    let sid = next_session_id();
-    Ok((sid, session.shared_key().unwrap().to_vec()))
+    let key = session.complete(&peer_share)?;
+    Ok(key)
+}
+
+pub async fn read_sync_payload<S>(stream: &mut S) -> Result<SyncMsg, anyhow::Error>
+where
+    S: AsyncReadExt + Unpin,
+{
+    framing::recv_json(stream).await
+}
+
+pub async fn write_sync_payload<S>(stream: &mut S, msg: &SyncMsg) -> Result<(), anyhow::Error>
+where
+    S: AsyncWriteExt + Unpin,
+{
+    framing::send_json(stream, msg).await
 }
 
 pub fn encrypt_payload(key: &[u8], payload: &serde_json::Value) -> Result<String, anyhow::Error> {

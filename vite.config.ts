@@ -26,6 +26,7 @@ export default defineConfig({
     alias: {
       "~": path.resolve(__dirname, "src"),
       "~/components": path.resolve(__dirname, "src/components"),
+      "@tauri-apps/api/core": path.resolve(__dirname, "src/api/invoke-shim.ts"),
     },
   },
   build: {

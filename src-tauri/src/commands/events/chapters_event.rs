@@ -91,10 +91,21 @@ fn scan_all_downloads() -> Vec<Value> {
 pub(crate) async fn dispatch(
     operation: &str,
     payload: &Value,
-    _pool: &DbPool,
-    _bus: &Arc<ExtensionBus>,
+    pool: &DbPool,
+    bus: &Arc<ExtensionBus>,
 ) -> Result<Value, String> {
     match operation {
+        "chapter.download" => {
+            let input = parse_input(payload)?;
+            crate::commands::chapter::download_chapter_with(pool, bus, input).await
+        }
+        "chapter.downloads" => {
+            let comic_title = payload
+                .get("comic_title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            Ok(chapter_downloads_value(comic_title))
+        }
         "get_cached_chapter_images" => {
             let input = parse_input(payload)?;
             let chapter_title = match input.chapter_title.as_deref() {

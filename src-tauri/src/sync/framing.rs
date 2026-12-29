@@ -1,50 +1,34 @@
 use anyhow::{anyhow, Result};
-use bytes::BufMut;
 use serde::{de::DeserializeOwned, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub const FRAME_VERSION: u32 = 1;
-pub const HEADER_LEN: usize = 8;
+pub const MAX_SYNC_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
-pub fn frame<T: Serialize>(msg: &T) -> Result<Vec<u8>> {
+pub async fn send_json<S, T>(stream: &mut S, msg: &T) -> Result<()>
+where
+    S: AsyncWriteExt + Unpin,
+    T: Serialize,
+{
     let json = serde_json::to_vec(msg)?;
-    let mut buf = Vec::with_capacity(HEADER_LEN + json.len());
-    buf.put_u32((json.len() as u32) + 4);
-    buf.put_u32(FRAME_VERSION);
-    buf.extend_from_slice(&json);
-    Ok(buf)
+    let len = (json.len() as u32).to_be_bytes();
+    stream.write_all(&len).await?;
+    stream.write_all(&json).await?;
+    stream.flush().await?;
+    Ok(())
 }
 
-pub fn unframe<T: DeserializeOwned>(data: &[u8]) -> Result<T> {
-    if data.len() < HEADER_LEN {
-        return Err(anyhow!("frame too short"));
+pub async fn recv_json<S, T>(stream: &mut S) -> Result<T>
+where
+    S: AsyncReadExt + Unpin,
+    T: DeserializeOwned,
+{
+    let mut len_buf = [0u8; 4];
+    stream.read_exact(&mut len_buf).await?;
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len > MAX_SYNC_PAYLOAD_BYTES {
+        return Err(anyhow!("sync payload too large: {len} bytes"));
     }
-    let version = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-    if version != FRAME_VERSION {
-        return Err(anyhow!(
-            "protocol version mismatch: local {}, remote {}",
-            FRAME_VERSION,
-            version
-        ));
-    }
-    let json = &data[HEADER_LEN..];
-    serde_json::from_slice(json).map_err(|e| anyhow!("invalid JSON: {}", e))
-}
-
-pub fn split_frames(buf: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
-    let mut frames = Vec::new();
-    let mut remaining = buf.to_vec();
-    while remaining.len() >= HEADER_LEN {
-        let len =
-            u32::from_be_bytes([remaining[0], remaining[1], remaining[2], remaining[3]]) as usize;
-        if len < 4 {
-            break;
-        }
-        if remaining.len() < HEADER_LEN + len - 4 {
-            break;
-        }
-        let frame = remaining[HEADER_LEN..HEADER_LEN + len - 4].to_vec();
-        frames.push(frame);
-        remaining = remaining[HEADER_LEN + len - 4..].to_vec();
-    }
-    (frames, remaining)
+    let mut body = vec![0u8; len];
+    stream.read_exact(&mut body).await?;
+    serde_json::from_slice(&body).map_err(|e| anyhow!("invalid sync frame: {e}"))
 }

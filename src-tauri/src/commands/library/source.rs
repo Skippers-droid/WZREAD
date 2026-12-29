@@ -488,10 +488,86 @@ fn paginate(result: Value, page: i64, limit: i64) -> Value {
     Value::Object(out)
 }
 
+const CATALOG_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn catalog_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Value)>> {
+    static CACHE: once_cell::sync::OnceCell<std::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+        once_cell::sync::OnceCell::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub fn invalidate_catalog_cache() {
+    if let Ok(mut guard) = catalog_cache().lock() {
+        *guard = None;
+    }
+    crate::extension::loader::invalidate_manifest_cache();
+}
+
+fn cached_catalog() -> Option<Value> {
+    let guard = catalog_cache().lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < CATALOG_CACHE_TTL)
+        .map(|(_, value)| value.clone())
+}
+
+async fn store_catalog_entries(
+    sources: &[crate::models::SourceWithExtensions],
+) -> (Vec<Value>, bool) {
+    if sources.is_empty() {
+        return (Vec::new(), true);
+    }
+    let Some(client) = crate::suwayomi::client().await else {
+        for source in sources {
+            warn!(
+                "Suwayomi sidecar is not running — skipping store catalog for source {}",
+                source.source_name
+            );
+        }
+        return (Vec::new(), false);
+    };
+    let mut entries = Vec::new();
+    for source in sources {
+        let list = match client.list_extensions(&source.source_link).await {
+            Ok(entries) => entries,
+            Err(e) => {
+                warn!(
+                    "Failed to list extensions for source {}: {}",
+                    source.source_name, e
+                );
+                continue;
+            }
+        };
+        for ext in list {
+            let item = crate::models::ExtensionListItem {
+                name: ext.name.clone(),
+                id: format!("{}{}", TACHIYOMI_PREFIX, ext.pkg_name),
+                version: ext.version_name.clone(),
+                description: String::new(),
+                author: String::new(),
+                cover: ext.icon_url.clone(),
+                is_active: false,
+                is_loaded: false,
+                download_status: "not_downloaded".to_string(),
+                source_name: source.source_name.clone(),
+                source_id: Some(source.id),
+                kind: "comic".to_string(),
+                extension_type: "suwayomi".to_string(),
+            };
+            entries.push(serde_json::to_value(item).unwrap_or_default());
+        }
+    }
+    (entries, true)
+}
+
 pub(crate) async fn get_source_extensions_with(
     pool: &DbPool,
     bus: &Arc<ExtensionBus>,
 ) -> Result<Value, String> {
+    if let Some(cached) = cached_catalog() {
+        return Ok(cached);
+    }
+
     let sources: Vec<crate::models::SourceWithExtensions> = {
         let conn = DbConn::get(pool).map_err(|e| {
             error!("Failed to get DB connection: {}", e);
@@ -503,73 +579,55 @@ pub(crate) async fn get_source_extensions_with(
         })?
     };
 
-    let mut result = match sources
+    let cjs_source = sources
         .iter()
-        .find(|s| s.is_active && is_cjs_link(&s.source_link))
-    {
-        Some(source) => {
-            let handler =
-                ExtensionHandler::new(source.source_link.clone(), pool.clone(), bus.clone());
-            handler.get_source_extensions().await.map_err(|e| {
-                error!("Failed to get source extensions: {}", e);
-                e.to_string()
-            })?
+        .find(|s| s.is_active && is_cjs_link(&s.source_link));
+    let store_sources: Vec<crate::models::SourceWithExtensions> = sources
+        .iter()
+        .filter(|s| s.is_active && !is_cjs_link(&s.source_link))
+        .cloned()
+        .collect();
+
+    let manifest_fut = async {
+        match cjs_source {
+            Some(source) => {
+                let handler =
+                    ExtensionHandler::new(source.source_link.clone(), pool.clone(), bus.clone());
+                handler.get_source_extensions().await
+            }
+            None => Ok(json!({
+                "success": true,
+                "extensions": [],
+                "anime": [],
+                "comic": [],
+                "novel": [],
+            })),
         }
-        None => json!({
-            "success": true,
-            "extensions": [],
-            "anime": [],
-            "comic": [],
-            "novel": [],
-        }),
     };
+    let store_fut = store_catalog_entries(&store_sources);
+
+    let (cjs_result, (store_entries, complete)) = tokio::join!(manifest_fut, store_fut);
+    let mut result = cjs_result.map_err(|e| {
+        error!("Failed to get source extensions: {}", e);
+        e.to_string()
+    })?;
 
     if let Some(arr) = result.get_mut("extensions").and_then(|v| v.as_array_mut()) {
-        for source in sources.iter().filter(|s| !is_cjs_link(&s.source_link)) {
-            let Some(client) = crate::suwayomi::client().await else {
-                warn!(
-                    "Suwayomi sidecar is not running — skipping store catalog for source {}",
-                    source.source_name
-                );
-                break;
-            };
-            let entries = match client.list_extensions(&source.source_link).await {
-                Ok(entries) => entries,
-                Err(e) => {
-                    warn!(
-                        "Failed to list extensions for source {}: {}",
-                        source.source_name, e
-                    );
-                    continue;
-                }
-            };
-            for ext in entries {
-                let id = format!("{}{}", TACHIYOMI_PREFIX, ext.pkg_name);
-                if arr
-                    .iter()
-                    .any(|v| v.get("id").and_then(|i| i.as_str()) == Some(&id))
-                {
-                    continue;
-                }
-                arr.push(
-                    serde_json::to_value(crate::models::ExtensionListItem {
-                        name: ext.name.clone(),
-                        id,
-                        version: ext.version_name.clone(),
-                        description: String::new(),
-                        author: String::new(),
-                        cover: ext.icon_url.clone(),
-                        is_active: false,
-                        is_loaded: false,
-                        download_status: "not_downloaded".to_string(),
-                        source_name: source.source_name.clone(),
-                        source_id: Some(source.id),
-                        kind: "comic".to_string(),
-                        extension_type: "suwayomi".to_string(),
-                    })
-                    .unwrap_or_default(),
-                );
+        for entry in store_entries {
+            let id = entry.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+            if arr
+                .iter()
+                .any(|v| v.get("id").and_then(|i| i.as_str()) == Some(id))
+            {
+                continue;
             }
+            arr.push(entry);
+        }
+    }
+
+    if complete {
+        if let Ok(mut guard) = catalog_cache().lock() {
+            *guard = Some((std::time::Instant::now(), result.clone()));
         }
     }
 

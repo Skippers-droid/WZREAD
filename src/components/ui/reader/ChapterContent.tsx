@@ -1,5 +1,5 @@
-import { Box, Typography, Chip, Button } from '@mui/material';
-import { useEffect, useState, ReactNode } from 'react';
+import { Box, Typography, Chip, Button, Menu, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, TextField } from '@mui/material';
+import { useEffect, useRef, useState, ReactNode } from 'react';
 import { FONT_FAMILIES } from '~/components/theme/overrides';
 import { FONT_SIZE_VALUES } from '~/components/ui/layout/sidebar/ReadingDrawer';
 import type { ProcessedParagraph, NovelReadingSettings, AppFont, ComicDisplaySettings } from '~/components';
@@ -85,16 +85,27 @@ export function ChapterContent({
 
   useEffect(() => {
     const enabled = Boolean(novelSettings?.translateEnabled);
-    const api = comicTranslate?.translateApiUrl
+    const api = novelSettings?.translateApiUrl
       ? {
-          url: comicTranslate.translateApiUrl,
-          key: comicTranslate.translateApiKey ?? '',
-          model: comicTranslate.translateModel ?? '',
+          url: novelSettings.translateApiUrl,
+          key: novelSettings.translateApiKey ?? '',
+          model: novelSettings.translateModel ?? '',
           from: novelSettings?.translateFrom ?? '',
+          to: novelSettings?.translateTo ?? 'English',
         }
       : null;
-    novelTranslateEngine.setSettings(enabled ? { enabled, api } : null);
-  }, [novelSettings?.translateEnabled, novelSettings?.translateFrom, comicTranslate]);
+    novelTranslateEngine.setSettings(
+      enabled ? { enabled, api, depth: novelSettings?.translateDepth ?? 3 } : null,
+    );
+  }, [
+    novelSettings?.translateEnabled,
+    novelSettings?.translateFrom,
+    novelSettings?.translateApiUrl,
+    novelSettings?.translateApiKey,
+    novelSettings?.translateModel,
+    novelSettings?.translateDepth,
+    novelSettings?.translateTo,
+  ]);
 
   if (isNovelBook) {
     return (
@@ -122,6 +133,7 @@ export function ChapterContent({
             para={para}
             novelSettings={novelSettings}
             font={font}
+            noteKeyBase={`${extensionId}:${id}:${chapterNumber}`}
           />
         ))}
       </>
@@ -241,7 +253,7 @@ export function ChapterContent({
                   key={`${ep.number}-${ep.slug}`}
                   variant={ep.number === currentChapterNum ? 'contained' : 'outlined'}
                   onClick={() =>
-                    navigate(`/chapter/${extensionId}/${id}/${ep.slug || ep.number}`)
+                    navigate(`/chapter/${encodeURIComponent(extensionId)}/${encodeURIComponent(id)}/${encodeURIComponent(String(ep.slug || ep.number))}`)
                   }
                   sx={{ justifyContent: 'flex-start', textTransform: 'none' }}
                 >
@@ -344,21 +356,148 @@ interface NovelParagraphProps {
   para: ProcessedParagraph;
   novelSettings: NovelReadingSettings;
   font: AppFont;
+  noteKeyBase: string;
 }
 
-function NovelParagraph({ index, para, novelSettings, font }: NovelParagraphProps): ReactNode {
+function NovelParagraph({ index, para, novelSettings, font, noteKeyBase }: NovelParagraphProps): ReactNode {
   const [showOriginal, setShowOriginal] = useState(false);
   const translated = useNovelParagraphTranslation(index, para.text, para.text);
   const autoTranslate = Boolean(novelSettings.translateEnabled);
   const text = autoTranslate && translated.translated && !showOriginal ? translated.translated : para.text;
+  const paragraphRef = useRef<HTMLDivElement | null>(null);
+
+  const noteStorageKey = `novel_note:${noteKeyBase}:${index}`;
+  const stickyStorageKey = `novel_sticky:${noteKeyBase}:${index}`;
+  const [note, setNote] = useState('');
+  const [sticky, setSticky] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [noteDialogOpen, setNoteDialogOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+
+  useEffect(() => {
+    try {
+      setNote(localStorage.getItem(noteStorageKey) ?? '');
+      setSticky(localStorage.getItem(stickyStorageKey) === '1');
+    } catch {
+      setNote('');
+      setSticky(false);
+    }
+  }, [noteStorageKey, stickyStorageKey]);
+
+  const saveNote = (value: string) => {
+    setNote(value);
+    try {
+      if (value.trim()) localStorage.setItem(noteStorageKey, value);
+      else localStorage.removeItem(noteStorageKey);
+    } catch {}
+  };
+
+  const toggleSticky = () => {
+    setSticky((prev) => {
+      const next = !prev;
+      try {
+        if (next) localStorage.setItem(stickyStorageKey, '1');
+        else localStorage.removeItem(stickyStorageKey);
+      } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!autoTranslate || para.type === 'heading' || para.type === 'separator') return;
+    const element = paragraphRef.current;
+    if (!element || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            novelTranslateEngine.setAnchor(index);
+          }
+        }
+      },
+      { threshold: 0.3 },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [autoTranslate, index, para.type]);
+
+  if (para.type === 'heading') {
+    return (
+      <Box
+        ref={paragraphRef}
+        id={`page-${index}`}
+        data-page-index={index}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenuPos({ x: e.clientX, y: e.clientY });
+          setNoteDraft(note);
+        }}
+        sx={{
+          width: '100%',
+          mt: 2,
+          mb: 1,
+          pl: sticky ? 1.5 : 0,
+          borderLeft: sticky ? '3px solid #f5c518' : 'none',
+        }}
+      >
+        <Typography
+          variant="h6"
+          sx={{
+            color: 'text.primary',
+            fontFamily: FONT_FAMILIES[font],
+            fontWeight: 700,
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {para.text}
+        </Typography>
+        <NovelParagraphAttachments
+          note={note}
+          sticky={sticky}
+          menuPos={menuPos}
+          onCloseMenu={() => setMenuPos(null)}
+          onOpenEditor={() => {
+            setMenuPos(null);
+            setNoteDraft(note);
+            setNoteDialogOpen(true);
+          }}
+          onClearNote={() => {
+            setMenuPos(null);
+            saveNote('');
+          }}
+          onToggleSticky={() => {
+            setMenuPos(null);
+            toggleSticky();
+          }}
+          noteDialogOpen={noteDialogOpen}
+          noteDraft={noteDraft}
+          onDraftChange={setNoteDraft}
+          onSaveNote={() => {
+            saveNote(noteDraft.trim());
+            setNoteDialogOpen(false);
+          }}
+          onCloseEditor={() => setNoteDialogOpen(false)}
+        />
+      </Box>
+    );
+  }
 
   return (
     <Box
+      ref={paragraphRef}
       id={`page-${index}`}
       data-page-index={index}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenuPos({ x: e.clientX, y: e.clientY });
+        setNoteDraft(note);
+      }}
       sx={{
+        position: 'relative',
         width: '100%',
         my: novelSettings.paragraphSpacing,
+        pl: sticky ? 1.5 : 0,
+        borderLeft: sticky ? '3px solid #f5c518' : 'none',
         opacity: 1,
         transition: 'opacity 0.2s ease',
       }}
@@ -398,6 +537,118 @@ function NovelParagraph({ index, para, novelSettings, font }: NovelParagraphProp
           sx={{ mt: 0.5 }}
         />
       )}
+      <NovelParagraphAttachments
+        note={note}
+        sticky={sticky}
+        menuPos={menuPos}
+        onCloseMenu={() => setMenuPos(null)}
+        onOpenEditor={() => {
+          setMenuPos(null);
+          setNoteDraft(note);
+          setNoteDialogOpen(true);
+        }}
+        onClearNote={() => {
+          setMenuPos(null);
+          saveNote('');
+        }}
+        onToggleSticky={() => {
+          setMenuPos(null);
+          toggleSticky();
+        }}
+        noteDialogOpen={noteDialogOpen}
+        noteDraft={noteDraft}
+        onDraftChange={setNoteDraft}
+        onSaveNote={() => {
+          saveNote(noteDraft.trim());
+          setNoteDialogOpen(false);
+        }}
+        onCloseEditor={() => setNoteDialogOpen(false)}
+      />
     </Box>
+  );
+}
+
+interface NovelParagraphAttachmentsProps {
+  note: string;
+  sticky: boolean;
+  menuPos: { x: number; y: number } | null;
+  onCloseMenu: () => void;
+  onOpenEditor: () => void;
+  onClearNote: () => void;
+  onToggleSticky: () => void;
+  noteDialogOpen: boolean;
+  noteDraft: string;
+  onDraftChange: (value: string) => void;
+  onSaveNote: () => void;
+  onCloseEditor: () => void;
+}
+
+function NovelParagraphAttachments({
+  note,
+  sticky,
+  menuPos,
+  onCloseMenu,
+  onOpenEditor,
+  onClearNote,
+  onToggleSticky,
+  noteDialogOpen,
+  noteDraft,
+  onDraftChange,
+  onSaveNote,
+  onCloseEditor,
+}: NovelParagraphAttachmentsProps): ReactNode {
+  return (
+    <>
+      <Menu
+        open={Boolean(menuPos)}
+        onClose={onCloseMenu}
+        anchorReference="anchorPosition"
+        anchorPosition={menuPos ? { top: menuPos.y, left: menuPos.x } : undefined}
+      >
+        <MenuItem onClick={onOpenEditor}>{note ? 'Edit note' : 'Add note'}</MenuItem>
+        {note && <MenuItem onClick={onClearNote}>Remove note</MenuItem>}
+        <MenuItem onClick={onToggleSticky}>{sticky ? 'Remove reading stick' : 'Mark with reading stick'}</MenuItem>
+      </Menu>
+      {note && (
+        <Box
+          onClick={onOpenEditor}
+          sx={{
+            mt: 1,
+            px: 1.5,
+            py: 1,
+            borderRadius: 1,
+            bgcolor: 'rgba(245, 197, 24, 0.16)',
+            border: '1px solid rgba(245, 197, 24, 0.5)',
+            color: 'text.primary',
+            cursor: 'pointer',
+            whiteSpace: 'pre-wrap',
+            fontSize: '0.9rem',
+          }}
+        >
+          {note}
+        </Box>
+      )}
+      <Dialog open={noteDialogOpen} onClose={onCloseEditor} maxWidth="sm" fullWidth>
+        <DialogTitle>Paragraph note</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            multiline
+            minRows={3}
+            fullWidth
+            margin="dense"
+            placeholder="Write a note for this paragraph"
+            value={noteDraft}
+            onChange={(e) => onDraftChange(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onCloseEditor}>Cancel</Button>
+          <Button onClick={onSaveNote} variant="contained">
+            Save
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
   );
 }

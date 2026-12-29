@@ -65,8 +65,10 @@ impl ExtensionHandler {
     }
 
     pub async fn invalidate() {
-        *Self::shared_loaded().lock().await = false;
-    }
+            *Self::shared_loaded().lock().await = false;
+            crate::commands::source::invalidate_catalog_cache();
+            ExtensionBus::invalidate_cache();
+        }
 
     pub fn new(source_path: String, pool: DbPool, bus: Arc<ExtensionBus>) -> Self {
         let extensions_dir = crate::paths::extensions_dir().unwrap_or_else(PathBuf::new);
@@ -121,8 +123,12 @@ impl ExtensionHandler {
             return Ok(());
         }
 
-        let conn = crate::db::DbConn::get(&self.pool)?;
-        let active_extensions = SourceService::get_active_extensions(&conn)?;
+        let (active_extensions, sources) = {
+            let conn = crate::db::DbConn::get(&self.pool)?;
+            let active_extensions = SourceService::get_active_extensions(&conn)?;
+            let sources = SourceService::get_all_sources(&conn).unwrap_or_default();
+            (active_extensions, sources)
+        };
 
         let mut active_ids = Vec::new();
         for ext in &active_extensions {
@@ -131,17 +137,27 @@ impl ExtensionHandler {
             }
         }
 
+        let active_links: Vec<String> = sources
+            .iter()
+            .filter(|s| s.is_active)
+            .map(|s| s.source_link.clone())
+            .collect();
+        let fetched = futures_util::future::join_all(active_links.into_iter().map(|link| async move {
+            match fetch_manifest(&link).await {
+                Ok(manifest) => Ok((link, manifest)),
+                Err(e) => Err((link, e)),
+            }
+        }))
+        .await;
         let mut manifests: Vec<(String, Manifest)> = Vec::new();
-        if let Ok(sources) = SourceService::get_all_sources(&conn) {
-            for source in sources.iter().filter(|s| s.is_active) {
-                match fetch_manifest(&source.source_link).await {
-                    Ok(manifest) => manifests.push((source.source_link.clone(), manifest)),
-                    Err(e) => {
-                        warn!(
-                            "Failed to fetch manifest from {} while loading extensions: {}",
-                            source.source_link, e
-                        );
-                    }
+        for outcome in fetched {
+            match outcome {
+                Ok(entry) => manifests.push(entry),
+                Err((link, e)) => {
+                    warn!(
+                        "Failed to fetch manifest from {} while loading extensions: {}",
+                        link, e
+                    );
                 }
             }
         }
@@ -247,18 +263,20 @@ impl ExtensionHandler {
                                 if let (Some(manifest_ext), Some(version)) =
                                     (manifest_info, &manifest_version)
                                 {
-                                    if let Err(e) = SourceService::update_extension_metadata(
-                                        &conn,
-                                        active_ext.source_id,
-                                        ext_id,
-                                        &manifest_ext.name,
-                                        manifest_ext.description.as_deref().unwrap_or_default(),
-                                        version,
-                                    ) {
-                                        warn!(
-                                            "Failed to persist updated metadata for extension {}: {}",
-                                            ext_id, e
-                                        );
+                                    if let Ok(conn) = crate::db::DbConn::get(&self.pool) {
+                                        if let Err(e) = SourceService::update_extension_metadata(
+                                            &conn,
+                                            active_ext.source_id,
+                                            ext_id,
+                                            &manifest_ext.name,
+                                            manifest_ext.description.as_deref().unwrap_or_default(),
+                                            version,
+                                        ) {
+                                            warn!(
+                                                "Failed to persist updated metadata for extension {}: {}",
+                                                ext_id, e
+                                            );
+                                        }
                                     }
                                 }
                             }

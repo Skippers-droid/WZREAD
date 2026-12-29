@@ -2,7 +2,12 @@ use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-pub const SENSITIVE_KEYS: &[&str] = &["tts_api_key", "mangabaka_api_key"];
+pub const SENSITIVE_KEYS: &[&str] = &[
+    "tts_api_key",
+    "mangabaka_api_key",
+    "comic_translate_api_key",
+    "novel_translate_api_key",
+];
 
 const STORE_PATH: &str = "wz_store.json";
 

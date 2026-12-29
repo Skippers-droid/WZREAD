@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { novelTranslateEngine } from '../reader/novelTranslator';
 
 export interface TTSState {
   speaking: boolean;
@@ -15,6 +16,8 @@ export interface TTSOptions {
   apiUrl?: string;
   model?: string;
   apiKey?: string;
+  speed?: number;
+  tone?: number;
   // No customFields here: extra speech-API fields (tts_custom_fields)
   // are stored in settings and merged into the request by the `speech`
   // command in Rust, never passed through the frontend.
@@ -32,7 +35,6 @@ export function useTTS(options?: TTSOptions) {
   const optionsRef = useRef<TTSOptions | undefined>(options);
   optionsRef.current = options;
 
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const paragraphsRef = useRef<string[]>([]);
   const currentIndexRef = useRef(0);
   const isPausedRef = useRef(false);
@@ -40,6 +42,7 @@ export function useTTS(options?: TTSOptions) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const sessionRef = useRef(0);
+  const utteranceDoneRef = useRef<(() => void) | null>(null);
 
   const cleanupAudio = useCallback(() => {
     const audio = audioRef.current;
@@ -153,121 +156,110 @@ export function useTTS(options?: TTSOptions) {
     }
   }, [fetchAudioSrc, playAudioSrc]);
 
-  function speakNextBrowser(session: number) {
-    if (session !== sessionRef.current) return;
-    if (currentIndexRef.current >= paragraphsRef.current.length || isPausedRef.current) return;
-
-    const text = paragraphsRef.current[currentIndexRef.current];
-    const utterance = new SpeechSynthesisUtterance(text);
-
-    utterance.rate = 1.0;
-    utterance.pitch = 1.0;
-    utterance.volume = 1.0;
-
-    const voices = window.speechSynthesis.getVoices();
-    const preferredVoice = voices.find(v => v.lang.startsWith('en') && v.name.includes('Natural')) ||
-                           voices.find(v => v.lang.startsWith('en')) ||
-                           voices[0];
-    if (preferredVoice) utterance.voice = preferredVoice;
-
-    utterance.onstart = () => {
-      setState(prev => ({ ...prev, speaking: true, paused: false }));
-    };
-
-    utterance.onend = () => {
-      if (session !== sessionRef.current) return;
-      currentIndexRef.current++;
-      if (currentIndexRef.current < paragraphsRef.current.length && !isPausedRef.current) {
-        setState(prev => ({
-          ...prev,
-          currentParagraph: currentIndexRef.current,
-          progress: (currentIndexRef.current / paragraphsRef.current.length) * 100,
-        }));
-        speakNextBrowser(session);
-      } else {
-        setState(prev => ({ ...prev, speaking: false, progress: 100 }));
-      }
-    };
-
-    utterance.onerror = (e) => {
-      if (session !== sessionRef.current) return;
-      if (e.error === 'interrupted' || e.error === 'canceled') return;
-      console.error('TTS error:', e.error);
-      setState(prev => ({ ...prev, speaking: false }));
-    };
-
-    utteranceRef.current = utterance;
-    window.speechSynthesis.speak(utterance);
-  }
-
-  const speak = useCallback(async (texts: string[], startIndex: number = 0): Promise<void> => {
-    const opts = optionsRef.current;
-    if (opts?.provider === 'api') {
-      return speakViaApi(texts, startIndex);
-    }
-
+  const speakLocally = useCallback(async (texts: string[], startIndex: number) => {
     if (!('speechSynthesis' in window)) {
-      console.warn('Speech Synthesis not supported');
-      return;
+      throw new Error('Speech synthesis is not supported in this environment');
     }
-
-    window.speechSynthesis.cancel();
-
     const session = ++sessionRef.current;
-    paragraphsRef.current = texts.filter(t => t.trim().length > 0);
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+    const signal = abortRef.current.signal;
+
+    const filtered = texts.filter(t => t.trim().length > 0);
+    paragraphsRef.current = filtered;
     currentIndexRef.current = startIndex;
     isPausedRef.current = false;
 
-    if (paragraphsRef.current.length === 0) return;
+    if (filtered.length === 0) return;
 
     setState({
       speaking: true,
       paused: false,
       progress: 0,
       currentParagraph: startIndex,
-      totalParagraphs: paragraphsRef.current.length,
+      totalParagraphs: filtered.length,
     });
 
-    speakNextBrowser(session);
-  }, [speakViaApi]);
+    window.speechSynthesis.cancel();
 
-  const pause = useCallback(() => {
-    const opts = optionsRef.current;
-    if (opts?.provider === 'api') {
-      audioRef.current?.pause();
-      isPausedRef.current = true;
-      setState(prev => ({ ...prev, paused: true }));
-      return;
+    try {
+      for (let i = startIndex; i < filtered.length; i++) {
+        if (signal.aborted || session !== sessionRef.current) break;
+        currentIndexRef.current = i;
+        setState(prev => ({
+          ...prev,
+          currentParagraph: i,
+          progress: (i / filtered.length) * 100,
+        }));
+
+        await new Promise<void>((resolve, reject) => {
+          const utterance = new SpeechSynthesisUtterance(filtered[i]);
+          const opts = optionsRef.current;
+          utterance.rate = Math.min(2, Math.max(0.5, opts?.speed ?? 1));
+          utterance.pitch = Math.min(2, Math.max(0.5, 1 + ((Math.floor(opts?.tone ?? 0) % 6) - 2) * 0.15));
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            utteranceDoneRef.current = null;
+            resolve();
+          };
+          utteranceDoneRef.current = finish;
+          utterance.onend = finish;
+          utterance.onerror = (event) => {
+            if (event.error === 'interrupted' || event.error === 'canceled') {
+              finish();
+            } else {
+              if (settled) return;
+              settled = true;
+              utteranceDoneRef.current = null;
+              reject(new Error(`Speech synthesis failed: ${event.error}`));
+            }
+          };
+          window.speechSynthesis.speak(utterance);
+        });
+      }
+    } catch (e) {
+      if (signal.aborted || session !== sessionRef.current) return;
+      console.error('Browser TTS error:', e);
+      setState(prev => ({ ...prev, speaking: false, paused: false }));
+      throw e;
     }
-    if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
-      window.speechSynthesis.pause();
-      isPausedRef.current = true;
-      setState(prev => ({ ...prev, paused: true }));
+
+    if (!signal.aborted && session === sessionRef.current) {
+      setState(prev => ({ ...prev, speaking: false, paused: false, progress: 100 }));
     }
   }, []);
 
-  const resume = useCallback(() => {
+  const speak = useCallback(async (texts: string[], startIndex: number = 0): Promise<void> => {
     const opts = optionsRef.current;
     if (opts?.provider === 'api') {
-      isPausedRef.current = false;
-      void audioRef.current?.play().catch(() => {});
-      setState(prev => ({ ...prev, paused: false }));
-      return;
+      return speakViaApi(texts, startIndex);
     }
-    if (window.speechSynthesis.paused) {
-      window.speechSynthesis.resume();
-      isPausedRef.current = false;
-      setState(prev => ({ ...prev, paused: false }));
-    }
+    return speakLocally(texts, startIndex);
+  }, [speakViaApi, speakLocally]);
+
+  const pause = useCallback(() => {
+    if (audioRef.current) audioRef.current.pause();
+    else if ('speechSynthesis' in window) window.speechSynthesis.pause();
+    isPausedRef.current = true;
+    setState(prev => ({ ...prev, paused: true }));
+  }, []);
+
+  const resume = useCallback(() => {
+    isPausedRef.current = false;
+    if (audioRef.current) void audioRef.current.play().catch(() => {});
+    else if ('speechSynthesis' in window) window.speechSynthesis.resume();
+    setState(prev => ({ ...prev, paused: false }));
   }, []);
 
   const stop = useCallback(() => {
     sessionRef.current++;
     abortRef.current?.abort();
     cleanupAudio();
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    utteranceDoneRef.current?.();
+    utteranceDoneRef.current = null;
     isPausedRef.current = false;
     setState({
       speaking: false,
@@ -279,14 +271,13 @@ export function useTTS(options?: TTSOptions) {
   }, [cleanupAudio]);
 
   const skipNext = useCallback(() => {
-    if (optionsRef.current?.provider === 'api') {
-      audioRef.current?.pause();
-      audioRef.current?.dispatchEvent(new Event('ended'));
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.dispatchEvent(new Event('ended'));
       return;
     }
-    if (window.speechSynthesis.speaking) {
-      window.speechSynthesis.cancel();
-    }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    utteranceDoneRef.current?.();
   }, []);
 
   const skipPrev = useCallback(() => {
@@ -302,24 +293,9 @@ export function useTTS(options?: TTSOptions) {
       sessionRef.current++;
       abortRef.current?.abort();
       cleanupAudio();
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     };
   }, [cleanupAudio]);
-
-  useEffect(() => {
-    if ('speechSynthesis' in window) {
-      const loadVoices = () => {
-        window.speechSynthesis.getVoices();
-      };
-      loadVoices();
-      window.speechSynthesis.onvoiceschanged = loadVoices;
-      return () => {
-        window.speechSynthesis.onvoiceschanged = null;
-      };
-    }
-  }, []);
 
   return {
     state,
@@ -352,6 +328,12 @@ export function useNovelTTS(paragraphs: string[], isNovel: boolean, options?: TT
   const resumeReading = useCallback(() => {
     tts.resume();
   }, [tts]);
+
+  useEffect(() => {
+    if (!isNovel) return;
+    if (!tts.state.speaking && !tts.state.paused) return;
+    novelTranslateEngine.setAnchor(tts.state.currentParagraph + 1);
+  }, [isNovel, tts.state.speaking, tts.state.paused, tts.state.currentParagraph]);
 
   return {
     ...tts,

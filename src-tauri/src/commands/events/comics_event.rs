@@ -43,20 +43,23 @@ fn attach_source(mut item: Value, ext_id: &str) -> Value {
     item
 }
 
-static LIBRARY_SCANNED: std::sync::Once = std::sync::Once::new();
+static LIBRARY_SCAN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 fn scan_local_library_once(conn: &DbConn) {
-    LIBRARY_SCANNED.call_once(|| {
-        if let Ok(db_path) = crate::db::pool::get_db_path() {
-            if let Some(root) = db_path.parent() {
-                let scanned =
-                    crate::commands::library_scan::scan_library_at(root, conn);
-                if scanned > 0 {
-                    tracing::info!("Local library scan ingested {} items", scanned);
-                }
+    if let Ok(mut guard) = LIBRARY_SCAN_AT.lock() {
+        if guard.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        *guard = Some(std::time::Instant::now());
+    }
+    if let Ok(db_path) = crate::db::pool::get_db_path() {
+        if let Some(root) = db_path.parent() {
+            let scanned = crate::commands::library_scan::scan_library_at(root, conn);
+            if scanned > 0 {
+                tracing::info!("Local library scan ingested {} items", scanned);
             }
         }
-    });
+    }
 }
 
 pub(crate) async fn dispatch(
@@ -195,6 +198,49 @@ pub(crate) async fn dispatch(
             formatted.insert(0, serde_json::json!({ "tags": tab_names }));
             Ok(Value::Array(formatted))
         }
+        "updates.latest" => latest_updates_value(pool).await,
+        "get_library_comics" => {
+            let (comics, tags) = {
+                let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+                scan_local_library_once(&conn);
+                let comics =
+                    ComicService::get_all_comics(&conn).map_err(|e| e.to_string())?;
+                let tags = ComicService::get_all_tags(&conn).map_err(|e| e.to_string())?;
+                (comics, tags)
+            };
+            let all_tag_names: Vec<String> = tags.iter().map(|t| t.name.clone()).collect();
+            let tag_map: std::collections::HashMap<i64, String> =
+                tags.into_iter().map(|t| (t.id, t.name)).collect();
+            let mut grouped: std::collections::HashMap<String, Vec<Value>> =
+                std::collections::HashMap::new();
+            for comic in &comics {
+                let tag_name = comic
+                    .tag_id
+                    .and_then(|id| tag_map.get(&id).cloned())
+                    .unwrap_or_else(|| "Untagged".to_string());
+                grouped
+                    .entry(tag_name)
+                    .or_default()
+                    .push(build_comic_data(comic));
+            }
+            let mut tab_names: Vec<String> = all_tag_names;
+            for name in grouped.keys() {
+                if !tab_names.contains(name) && !grouped[name].is_empty() {
+                    tab_names.push(name.clone());
+                }
+            }
+            let mut formatted: Vec<Value> = tab_names
+                .clone()
+                .into_iter()
+                .filter(|tag_name| !grouped.get(tag_name).map_or(true, |v| v.is_empty()))
+                .map(|tag_name| {
+                    let tag_comics = grouped[&tag_name].clone();
+                    serde_json::json!({ tag_name: tag_comics })
+                })
+                .collect();
+            formatted.insert(0, serde_json::json!({ "tags": tab_names }));
+            Ok(Value::Array(formatted))
+        }
         "save_comic" => {
             let input: SaveComicInput =
                 serde_json::from_value(payload.get("input").cloned().unwrap_or(Value::Null))
@@ -212,16 +258,15 @@ pub(crate) async fn dispatch(
                 };
                 (comic, tag_name)
             };
+            let event = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "save_comic",
+                "params": { tag_name: build_comic_data(&comic) }
+            });
             if let Some(app) = get_app_handle() {
-                let _ = app.emit(
-                    "app:event",
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "method": "save_comic",
-                        "params": { tag_name: build_comic_data(&comic) }
-                    }),
-                );
+                let _ = app.emit("app:event", event.clone());
             }
+            crate::push_app_event(event);
             Ok(Value::Null)
         }
         "get_comic_details" => {

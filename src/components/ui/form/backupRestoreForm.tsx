@@ -119,16 +119,23 @@ export function BackupRestoreForm() {
       const selectedKeys = CATEGORIES.filter((c) => selected[c.key] === true).map((c) => c.key);
       const include = selectedKeys.length > 0 ? selectedKeys : undefined;
       const data = await fetchBackupData({ include });
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `wzread-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      notify('Backup downloaded');
+      const filename = `wzread-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const json = JSON.stringify(data, null, 2);
+      try {
+        const saved = await invoke<string>('save_text_to_downloads', { filename, text: json });
+        notify(`Backup saved to ${saved}`);
+      } catch {
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        notify('Backup downloaded');
+      }
     } catch (error) {
       notify((error as Error).message || 'Failed to create backup', 'error');
     } finally {

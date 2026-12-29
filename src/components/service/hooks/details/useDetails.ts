@@ -63,7 +63,11 @@ export function useDetails(): UseDetailsReturn {
   const theme = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { extensionId, id } = useParams<{ extensionId: string; id: string }>();
+  const { extensionId, id: routeId } = useParams<{ extensionId: string; id: string }>();
+  let id = routeId;
+  if (id && id.startsWith('lib:/') && !id.startsWith('lib://')) {
+    id = `lib://${id.slice(5)}`;
+  }
 
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
@@ -191,7 +195,7 @@ export function useDetails(): UseDetailsReturn {
       });
 
       queryClient.invalidateQueries({ queryKey: ['detailsBundle', extensionId, id] });
-      navigate(`/chapter/${extensionId}/${id}/${chapterNumber}`);
+      navigate(`/chapter/${encodeURIComponent(extensionId || '')}/${encodeURIComponent(id || '')}/${encodeURIComponent(chapterNumber)}`);
     } catch (err) {
       console.error('Failed to save reading history:', err);
       setSnackbar({
@@ -199,7 +203,7 @@ export function useDetails(): UseDetailsReturn {
         message: 'Failed to save progress, but continuing to chapter',
         severity: 'error',
       });
-      navigate(`/chapter/${extensionId}/${id}/${chapterNumber}`);
+      navigate(`/chapter/${encodeURIComponent(extensionId || '')}/${encodeURIComponent(id || '')}/${encodeURIComponent(chapterNumber)}`);
     }
   };
 

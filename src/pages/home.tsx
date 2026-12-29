@@ -1,308 +1,454 @@
-import { Box, Typography, CssBaseline, Paper, Grid, useTheme, useMediaQuery, Button } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
-import { SkeletonCard, ComicCard, fetchComicsWithTags, fetchAllSettings, fetchTags } from '~/components';
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { Navigate } from 'react-router-dom';
+import {
+  Avatar,
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  TextField,
+  Typography,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
+import { isTauriRuntime } from '~/api/runtime';
+import { activateAccount, getStoredAccount } from '~/api/account';
 
-const VISIBLE_CARDS = 7;
-const CARD_WIDTH = 180;
-const GAP = 16;
-const SCROLL_SPEED_MS = 3000;
+export interface AccountInfo {
+  id: number;
+  name: string;
+  avatar: string;
+}
 
-export function Home() {
-  const theme = useTheme();
-  const navigate = useNavigate();
-  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
-  const [category, setCategory] = useState<'comic'|'novel'|'anime'>('comic');
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const latestScrollRef = useRef<HTMLDivElement>(null);
-  const trendingScrollRef = useRef<HTMLDivElement>(null);
+export function dicebearUrl(seedSource: string): string {
+  const seed = encodeURIComponent((seedSource || 'profile').trim() || 'profile');
+  return `https://api.dicebear.com/9.x/avataaars/svg?seed=${seed}`;
+}
 
-  const { data: comicsData } = useQuery({
-    queryKey: ['comicsWithTags'],
-    queryFn: () => fetchComicsWithTags(),
-    staleTime: 0,
-  });
+function resolveAvatar(avatar: string, dataDir: string | null): string {
+  if (!avatar) return dicebearUrl('profile');
+  if (avatar.startsWith('data:') || avatar.startsWith('http')) return avatar;
+  if (avatar.startsWith('profile.') || avatar.startsWith('profile-')) {
+    return dataDir ? convertFileSrc(`${dataDir}/${avatar}`) : dicebearUrl('profile');
+  }
+  return dicebearUrl(avatar);
+}
 
-  const { data: tagsData } = useQuery({
-    queryKey: ['tags'],
-    queryFn: fetchTags,
-    staleTime: 0,
-  });
+const HEADING_WORDS = ['reading', 'watching'];
 
-  const { data: libraryData, isLoading: libraryLoading } = useQuery({
-    queryKey: ['libraryComics'],
-    queryFn: () => fetchComicsWithTags(),
-    staleTime: 0,
-  });
-
-  const userTags: string[] = tagsData?.map((t: any) => t.name) ?? [];
-
-  const matchesCategory = (item: any) =>
-    item.kind ? item.kind === category : category === 'comic' ? item.type === 'manga' : item.type === category;
-
-  const latestItems: any[] = (comicsData?.groups?.['Latest'] ?? []).filter(matchesCategory);
-  const trendingItems: any[] = (comicsData?.groups?.['Trending'] ?? []).filter(matchesCategory);
-
-  const libTags: string[] = (libraryData?.tags ?? []).filter((t: string) => t !== 'Latest' && t !== 'Trending');
-  const libGroups: Record<string, any[]> = libraryData?.groups ?? {};
-  const hasLibraryContent = libTags.length > 0;
-  const seenLibraryIds = new Set<string>();
-  const libraryItems: any[] = hasLibraryContent
-    ? libTags.flatMap((tag) => libGroups[tag] ?? []).filter((item: any) => {
-        const key = `${item.extension_id}:${item.ext_id}`;
-        if (seenLibraryIds.has(key)) return false;
-        seenLibraryIds.add(key);
-        return true;
-      })
-    : [];
-  const libComics: any[] = libraryItems.filter(matchesCategory);
-
-  const handleComicClick = (comic: any) => {
-    navigate(`/details/${comic.extension_id}/${comic.ext_id}`);
-  };
-
-  const renderEmpty = (title: string) => (
-    <Paper
-      elevation={0}
-      sx={{
-        p: { xs: 2, sm: 3 },
-        textAlign: 'center',
-        bgcolor: theme.palette.background.paper,
-        borderRadius: 2,
-        border: `1px dashed ${theme.palette.divider}`,
-      }}
-    >
-      <Typography variant="body1" sx={{ color: theme.palette.text.secondary, mb: 1 }}>
-        {title}
-      </Typography>
-    </Paper>
-  );
-
-  const renderCardScroll = useCallback((
-    ref: React.RefObject<HTMLDivElement>,
-    items: any[],
-    title: string,
-    height: number,
-    fontSize: string,
-  ) => {
-    const displayItems = items.length > 0 ? items : Array.from({ length: VISIBLE_CARDS }).map((_, i) => ({ __skeleton: true, index: i }));
-    const cardWidth = `${CARD_WIDTH}px`;
-
-    return (
-      <Box sx={{ width: '100%', minWidth: 0, maxWidth: '100%', mb: { xs: 2, sm: 4 } }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-          <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold' }}>
-            {title}
-          </Typography>
-        </Box>
-        <Box
-          sx={{
-            width: '100%',
-            minWidth: 0,
-            maxWidth: '100%',
-            overflow: 'hidden',
-            borderRadius: 2,
-          }}
-        >
-          <Box
-            ref={ref}
-            sx={{
-              display: 'flex',
-              gap: `${GAP}px`,
-              overflowX: 'auto',
-              scrollSnapType: 'x mandatory',
-              scrollBehavior: 'smooth',
-              width: '100%',
-              minWidth: 0,
-              '&::-webkit-scrollbar': { display: 'none' },
-              msOverflowStyle: 'none',
-              scrollbarWidth: 'none',
-            }}
-          >
-            {displayItems.map((item: any, index: number) => {
-              if (item.__skeleton) {
-                return (
-                  <Box key={`skeleton-${index}`} sx={{ flexShrink: 0, minWidth: 0, width: cardWidth, overflow: 'hidden', scrollSnapAlign: 'start' }}>
-                    <SkeletonCard height={height} />
-                  </Box>
-                );
-              }
-              return (
-                <Box key={`${item.id}-${index}`} sx={{ flexShrink: 0, minWidth: 0, width: cardWidth, overflow: 'hidden', scrollSnapAlign: 'start' }}>
-                  <ComicCard comic={item} onClick={() => handleComicClick(item)} height={height} fontSize={fontSize} />
-                </Box>
-              );
-            })}
-          </Box>
-        </Box>
-      </Box>
-    );
-  }, [handleComicClick]);
+function ReadingHeading() {
+  const [wordIndex, setWordIndex] = useState(0);
+  const [whoVisible, setWhoVisible] = useState(false);
+  const [wordVisible, setWordVisible] = useState(false);
 
   useEffect(() => {
-    const loadSettings = async () => {
-      try {
-        await fetchAllSettings();
-      } catch (err) {
-        console.error('Failed to load hide settings:', err);
-      }
+    const timers: number[] = [];
+    timers.push(window.setTimeout(() => setWhoVisible(true), 60));
+    timers.push(window.setTimeout(() => setWordVisible(true), 700));
+    const interval = window.setInterval(() => {
+      setWordVisible(false);
+      timers.push(
+        window.setTimeout(() => {
+          setWordIndex((index) => (index + 1) % HEADING_WORDS.length);
+          setWordVisible(true);
+        }, 420),
+      );
+    }, 3600);
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      window.clearInterval(interval);
     };
-    loadSettings();
   }, []);
 
+  return (
+    <Typography
+      variant="h4"
+      sx={{
+        fontWeight: 800,
+        letterSpacing: 1,
+        textAlign: 'center',
+        display: 'flex',
+        alignItems: 'baseline',
+        justifyContent: 'center',
+        gap: 1.2,
+        flexWrap: 'wrap',
+      }}
+    >
+      <Box
+        component="span"
+        sx={{
+          opacity: whoVisible ? 1 : 0,
+          transform: whoVisible ? 'none' : 'translateY(8px)',
+          transition: 'opacity 600ms ease, transform 600ms ease',
+        }}
+      >
+        Who&apos;s
+      </Box>
+      <Box
+        component="span"
+        sx={{
+          display: 'inline-block',
+          minWidth: '8ch',
+          opacity: wordVisible ? 1 : 0,
+          transform: wordVisible ? 'none' : 'translateY(10px)',
+          transition: 'opacity 420ms ease, transform 420ms ease',
+        }}
+      >
+        {HEADING_WORDS[wordIndex]}?
+      </Box>
+    </Typography>
+  );
+}
+
+export function Home() {
+  const stored = getStoredAccount();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [accounts, setAccounts] = useState<AccountInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [unlockTarget, setUnlockTarget] = useState<AccountInfo | null>(null);
+  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [dataDir, setDataDir] = useState<string | null>(null);
+  const [avatarPath, setAvatarPath] = useState<string | null>(null);
+  const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!isDesktop) return;
+    if (stored) return;
+    (async () => {
+      try {
+        const list = await invoke<AccountInfo[]>('accounts_list');
+        setAccounts(Array.isArray(list) ? list : []);
+      } catch (err) {
+        setError((err as Error)?.message || 'Could not load profiles');
+      } finally {
+        setLoading(false);
+      }
+      try {
+        const dir = await invoke<string>('get_storage_dir');
+        if (typeof dir === 'string') setDataDir(dir);
+      } catch {
+        // storage dir optional for rendering remote avatars
+      }
+    })();
+  }, [stored]);
 
-    const setupAutoScroll = (ref: React.RefObject<HTMLDivElement>) => {
-      const el = ref.current;
-      if (!el) return;
+  if (stored) {
+    return <Navigate to="/library" replace />;
+  }
 
-      let interval: number | null = null;
-      let isPaused = false;
+  const resetCreateForm = () => {
+    setName('');
+    setPassword('');
+    setAvatarPath(null);
+    setAvatarDataUrl(null);
+    setError(null);
+  };
 
-      const scrollNext = () => {
-        if (isPaused) return;
-        const first = el.children[0] as HTMLElement | undefined;
-        const cardWidth = first ? first.offsetWidth + GAP : 200;
-        const maxScroll = el.scrollWidth - el.clientWidth;
-        if (maxScroll <= 0) return;
-        const nextScroll = el.scrollLeft + cardWidth;
-
-        if (nextScroll >= maxScroll - 10) {
-          el.scrollTo({ left: 0, behavior: 'smooth' });
-        } else {
-          el.scrollTo({ left: nextScroll, behavior: 'smooth' });
+  const pickAvatarImage = async () => {
+    if (isTauriRuntime()) {
+      try {
+        const selected = await open({
+          multiple: false,
+          directory: false,
+          filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+        });
+        if (typeof selected === 'string') {
+          setAvatarPath(selected);
+          setAvatarDataUrl(null);
         }
-      };
+      } catch (err) {
+        setError((err as Error)?.message || 'Could not open the file manager');
+      }
+      return;
+    }
+    fileInputRef.current?.click();
+  };
 
-      const onMouseEnter = () => { isPaused = true; };
-      const onMouseLeave = () => { isPaused = false; };
-
-      el.addEventListener('mouseenter', onMouseEnter);
-      el.addEventListener('mouseleave', onMouseLeave);
-
-      interval = window.setInterval(scrollNext, SCROLL_SPEED_MS);
-
-      return () => {
-        if (interval !== null) window.clearInterval(interval);
-        el.removeEventListener('mouseenter', onMouseEnter);
-        el.removeEventListener('mouseleave', onMouseLeave);
-      };
+  const handleBrowserFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAvatarDataUrl(reader.result);
+        setAvatarPath(null);
+      }
     };
+    reader.readAsDataURL(file);
+  };
 
-    const cleanups: Array<() => void> = [];
-    const c1 = setupAutoScroll(latestScrollRef);
-    if (c1) cleanups.push(c1);
-    const c2 = setupAutoScroll(trendingScrollRef);
-    if (c2) cleanups.push(c2);
+  const createPreview = avatarDataUrl
+    ?? (avatarPath ? convertFileSrc(avatarPath) : dicebearUrl(name || 'profile'));
 
-    return () => {
-      cleanups.forEach(fn => fn());
-    };
-  }, [isDesktop, comicsData]);
+  const handleCreate = async () => {
+    if (!name.trim() || password.length < 4) {
+      setError('Enter a name and a password of at least 4 characters');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await invoke<AccountInfo & { session: string }>('accounts_create', {
+        name: name.trim(),
+        password,
+        avatar: avatarDataUrl ?? name.trim(),
+      });
+      let avatar = result.avatar;
+      if (avatarPath) {
+        const updated = await invoke<{ avatar: string }>('accounts_set_avatar', {
+          id: result.id,
+          source_path: avatarPath,
+        });
+        avatar = updated.avatar;
+      }
+      setCreateOpen(false);
+      await activateAccount({
+        id: result.id,
+        name: result.name,
+        avatar,
+        session: result.session,
+      });
+    } catch (err) {
+      setError((err as Error)?.message || 'Could not create profile');
+      setBusy(false);
+    }
+  };
+
+  const handleUnlock = async () => {
+    if (!unlockTarget) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await invoke<AccountInfo & { session: string }>('accounts_unlock', {
+        id: unlockTarget.id,
+        password,
+      });
+      setUnlockTarget(null);
+      setPassword('');
+      await activateAccount({
+        id: result.id,
+        name: result.name,
+        avatar: result.avatar,
+        session: result.session,
+      });
+    } catch (err) {
+      setError((err as Error)?.message || 'Wrong password');
+      setBusy(false);
+    }
+  };
 
   return (
-    <>
-      <Box sx={{ display: 'flex', minHeight: '100vh' }}>
-        <CssBaseline />
-        <Box
-          component="main"
-          sx={{ flexGrow: 1, minWidth: 0, maxWidth: '100%', p: { xs: 1, sm: 3 } }}
-        >
-          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2, mb: 2, mt: { xs: 2.5, sm: 0 }, pt: { xs: 1, sm: 0 } }}>
-            {(['comic','novel','anime'] as const).map((cat) => (
-              <Button
-                key={cat}
-                variant="text"
-                onClick={() => setCategory(cat)}
-                sx={{
-                  color: category === cat ? theme.palette.text.primary : theme.palette.text.secondary,
-                  bgcolor: 'transparent',
-                  fontSize: '1.5rem',
-                  textTransform: 'capitalize',
-                  '&:hover': { bgcolor: 'transparent' },
-                }}
-              >
-                {cat.charAt(0).toUpperCase() + cat.slice(1)}s
-              </Button>
-            ))}
-          </Box>
+    <Box
+      data-ui="page.home"
+      sx={{
+        minHeight: '100vh',
+        bgcolor: '#050505',
+        color: '#fff',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        p: { xs: 2, sm: 4 },
+        gap: 4,
+      }}
+    >
+      <ReadingHeading />
 
-          {isDesktop && (
-            <>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, justifyContent: 'center', mb: 2 }}>
-                {userTags.map((tag) => (
-                  <Button
-                    key={tag}
-                    variant={selectedTag === tag ? 'contained' : 'text'}
-                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                    sx={{
-                      borderRadius: '16px',
-                      padding: '2px 8px',
-                      backgroundColor: selectedTag === tag ? '#fff' : 'transparent',
-                      color: selectedTag === tag ? theme.palette.text.primary : theme.palette.text.secondary,
-                      fontSize: '0.875rem',
-                      textTransform: 'none',
-                      '&:hover': { backgroundColor: 'transparent' },
-                    }}
-                  >
-                    {tag}
-                  </Button>
-                ))}
-              </Box>
-              {comicsData && (hasLibraryContent || libraryLoading) && latestItems.length > 0 ? renderCardScroll(latestScrollRef, latestItems, 'Latest Comics', 200, '0.9rem') : null}
-              {comicsData && (hasLibraryContent || libraryLoading) && trendingItems.length > 0 ? renderCardScroll(trendingScrollRef, trendingItems, 'Trendings', 220, '0.85rem') : null}
-            </>
-          )}
-
-          <Box sx={{ mb: 4, pb: 4 }}>
-            {libraryLoading ? (
-              <Box
-                className="shimmer"
-                sx={{
-                  width: '100%',
-                  height: { xs: 240, sm: 320 },
-                  borderRadius: 2,
-                  overflow: 'hidden',
-                  opacity: 0.7,
-                  bgcolor: 'action.hover',
-                }}
-              >
-                <Box
-                  sx={{
-                    width: '100%',
-                    height: '100%',
-                    bgcolor: 'action.selected',
-                    borderRadius: 2,
-                  }}
-                />
-              </Box>
-            ) : hasLibraryContent ? (
-              libComics.length > 0 ? (
-                <Box sx={{ display: 'flex', justifyContent: 'center', width: '100%', minWidth: 0 }}>
-                  <Grid container spacing={2} sx={{ justifyContent: 'center' }}>
-                    {libComics.map((comic: any) => (
-                      <Grid item xs={6} sm={4} md={3} lg={2} key={comic.id}>
-                        <ComicCard comic={comic} onClick={() => handleComicClick(comic)} />
-                      </Grid>
-                    ))}
-                  </Grid>
-                </Box>
-              ) : (
-                renderEmpty(`No ${category}s yet`)
-              )
-            ) : latestItems.length > 0 || trendingItems.length > 0 ? (
-              <>
-                {latestItems.length > 0 && renderCardScroll(latestScrollRef, latestItems, 'Latest Comics', 200, '0.9rem')}
-                {trendingItems.length > 0 && renderCardScroll(trendingScrollRef, trendingItems, 'Trendings', 220, '0.85rem')}
-              </>
-            ) : (
-              renderEmpty(`No ${category}s yet`)
-            )}
+      {loading ? (
+        <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+          Loading profiles...
+        </Typography>
+      ) : (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: { xs: 2, sm: 4 }, justifyContent: 'center' }}>
+          {accounts.map((account) => (
+            <Box
+              key={account.id}
+              component="button"
+              onClick={() => {
+                setPassword('');
+                setError(null);
+                setUnlockTarget(account);
+              }}
+              sx={{
+                background: 'none',
+                border: 'none',
+                borderRadius: 2,
+                p: 1,
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 1,
+                color: '#fff',
+                '& .profile-avatar': {
+                  transition: 'box-shadow 180ms ease',
+                  boxShadow: '0 0 0 0 rgba(255,255,255,0)',
+                },
+                '&:hover .profile-avatar': {
+                  boxShadow: '0 0 0 3px rgba(255,255,255,0.85)',
+                },
+              }}
+            >
+              <Avatar
+                className="profile-avatar"
+                src={resolveAvatar(account.avatar || account.name, dataDir)}
+                sx={{ width: 96, height: 96, bgcolor: '#2a2a2a' }}
+              />
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {account.name}
+              </Typography>
+            </Box>
+          ))}
+          <Box
+            component="button"
+            onClick={() => {
+              resetCreateForm();
+              setCreateOpen(true);
+            }}
+            sx={{
+              background: 'none',
+              border: 'none',
+              borderRadius: 2,
+              p: 1,
+              cursor: 'pointer',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 1,
+              color: 'rgba(255,255,255,0.7)',
+              '& .profile-avatar': {
+                transition: 'box-shadow 180ms ease',
+                boxShadow: '0 0 0 0 rgba(255,255,255,0)',
+              },
+              '&:hover .profile-avatar': {
+                boxShadow: '0 0 0 3px rgba(255,255,255,0.85)',
+              },
+            }}
+          >
+            <Avatar
+              className="profile-avatar"
+              sx={{ width: 96, height: 96, bgcolor: '#151515', color: 'inherit' }}
+            >
+              <AddIcon fontSize="large" />
+            </Avatar>
+            <Typography variant="body2">Add profile</Typography>
           </Box>
         </Box>
-      </Box>
-    </>
+      )}
+
+      {error && !createOpen && !unlockTarget && (
+        <Typography variant="body2" color="error">
+          {error}
+        </Typography>
+      )}
+
+      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ textAlign: 'center', fontWeight: 700 }}>Create profile</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+            <Box
+              component="button"
+              type="button"
+              onClick={() => void pickAvatarImage()}
+              title="Choose an image"
+              sx={{
+                p: 0,
+                m: 0,
+                border: 'none',
+                background: 'none',
+                borderRadius: '50%',
+                cursor: 'pointer',
+                lineHeight: 0,
+                '& .avatar-upload': {
+                  border: '2px solid transparent',
+                  transition: 'border-color 150ms ease',
+                },
+                '&:hover .avatar-upload': {
+                  borderColor: '#fff',
+                },
+              }}
+            >
+              <Avatar
+                className="avatar-upload"
+                src={createPreview}
+                sx={{ width: 88, height: 88, bgcolor: '#2a2a2a' }}
+              />
+            </Box>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              onChange={(event) => {
+                handleBrowserFile(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+          </Box>
+          <TextField
+            autoFocus
+            label="Profile name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            inputProps={{ maxLength: 40 }}
+          />
+          <TextField
+            label="Password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void handleCreate();
+            }}
+          />
+          {createOpen && error && (
+            <Typography variant="body2" color="error">
+              {error}
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
+          <Button variant="contained" disabled={busy} onClick={() => void handleCreate()}>
+            Create
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!unlockTarget} onClose={() => setUnlockTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ textAlign: 'center', fontWeight: 700 }}>
+          Welcome back, {unlockTarget?.name}
+        </DialogTitle>
+        <DialogContent sx={{ pt: 1 }}>
+          <TextField
+            autoFocus
+            fullWidth
+            label="Password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void handleUnlock();
+            }}
+          />
+          {error && (
+            <Typography variant="body2" color="error" sx={{ mt: 1 }}>
+              {error}
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUnlockTarget(null)}>Cancel</Button>
+          <Button variant="contained" disabled={busy} onClick={() => void handleUnlock()}>
+            Continue
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   );
 }

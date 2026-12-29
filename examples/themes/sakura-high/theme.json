@@ -1,0 +1,14 @@
+{
+  "name": "Sakura High",
+  "folder": "sakura-high",
+  "apiVersion": 1,
+  "level": "high",
+  "description": "Animated sakura background and a library count banner",
+  "dark_mode": true,
+  "style": "style.css",
+  "permissions": ["library.read", "navigation.open"],
+  "frames": [
+    { "slot": "app.background", "entry": "ui/index.html" },
+    { "slot": "library.header", "entry": "ui/header.html" }
+  ]
+}

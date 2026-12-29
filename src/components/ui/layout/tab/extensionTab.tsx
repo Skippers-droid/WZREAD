@@ -26,10 +26,14 @@ import {
   DialogActions,
   TextField,
   CircularProgress,
+  Avatar,
+  IconButton,
+  Tooltip,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
+import DeleteIcon from "@mui/icons-material/Delete";
+import ExtensionIcon from "@mui/icons-material/Extension";
 
-import { ExtensionCard } from "./ExtensionCard";
 import type { ManifestExtension } from "./types";
 
 export function ExtensionsTab() {
@@ -76,10 +80,10 @@ export function ExtensionsTab() {
   const {
     data: extData,
     isLoading: extensionsLoading,
-    refetch: refetchExtensions,
   } = useQuery({
     queryKey: ["extensions", kindTab, showNsfw],
     queryFn: () => fetchSourceExtensions(1, pageSize, undefined, kindTab, showNsfw),
+    staleTime: 60 * 1000,
   });
 
   const isLoading = sourcesLoading || extensionsLoading || settingsLoading;
@@ -186,11 +190,10 @@ export function ExtensionsTab() {
 
 
   useEffect(() => {
-    refetchExtensions();
     queryClient.invalidateQueries({ queryKey: ["sources"] });
     queryClient.invalidateQueries({ queryKey: ["extensions"] });
     queryClient.invalidateQueries({ queryKey: ["allSettings"] });
-  }, [location.pathname, refetchExtensions, queryClient]);
+  }, [location.pathname, queryClient]);
 
   useEffect(() => {
     if (error && downloadingExtId) {
@@ -217,6 +220,7 @@ export function ExtensionsTab() {
       });
       queryClient.invalidateQueries({ queryKey: ["sources"] });
       queryClient.invalidateQueries({ queryKey: ["extensions"] });
+      queryClient.invalidateQueries({ queryKey: ["allSettings"] });
     } catch (error) {
       setSnackbar({
         open: true,
@@ -241,6 +245,7 @@ export function ExtensionsTab() {
       });
       queryClient.invalidateQueries({ queryKey: ["sources"] });
       queryClient.invalidateQueries({ queryKey: ["extensions"] });
+      queryClient.invalidateQueries({ queryKey: ["allSettings"] });
     } catch (error) {
       setSnackbar({
         open: true,
@@ -304,15 +309,15 @@ export function ExtensionsTab() {
   if (isLoading) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
-        <CircularProgress sx={{ color: theme.palette.primary.main }} />
+        <CircularProgress sx={{ color: '#ffffff' }} />
       </Box>
     );
   }
 
   const isDownloadingThis = (extId: string) =>
-    downloadingExtId === extId && isDownloading;
+      downloadingExtId === extId && isDownloading;
 
-  return (
+    return (
     <>
       <Box sx={{ px: { xs: 1, sm: 2 }, mb: 1, textAlign: "center" }}>
         <Tabs
@@ -407,51 +412,127 @@ export function ExtensionsTab() {
             </Typography>
           </Box>
         ) : (
-          <>
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(3, 1fr)", lg: "repeat(4, 1fr)" }, gap: 2 }}>
-              {visibleExtensions.slice(0, page * pageSize).map((ext: any) => (
-                <ExtensionCard
-                  key={ext.id}
-                  extension={ext}
-                  sourceName={ext.source_name || ""}
-                  isActive={ext.isActive}
-                  isInstalled={ext.isInstalled}
-                  isDownloading={isDownloadingThis(ext.id)}
-                  isBusy={!!activating || isDownloadingThis(ext.id)}
-                  updateAvailable={false}
-                  onActivate={() => handleActivateExtension(ext.id, ext.name)}
-                  onDeactivate={() => handleDeactivateExtension(ext.id, ext.name)}
-                  onUninstall={() =>
-                    setUninstallDialog({
-                      open: true,
-                      extensionId: ext.id,
-                      extensionName: ext.name,
-                    })
-                  }
-                  onInstall={() =>
-                  handleDownloadExtension(
-                    ext.id,
-                    ext.name,
-                    (ext as any).source_id,
-                    ext.source_name,
-                  )
-                }
-                  onUpdate={() => {}}
-                />
-              ))}
+                  <>
+  <Box sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 2, overflow: "hidden" }}>
+    <Box sx={{ display: { xs: "none", md: "flex" }, alignItems: "center", gap: 1.5, px: 2, py: 1, borderBottom: `1px solid ${theme.palette.divider}` }}>
+      <Typography variant="caption" sx={{ flex: 1.6, fontWeight: 600, color: theme.palette.text.secondary }}>Extension</Typography>
+      <Typography variant="caption" sx={{ width: 96, fontWeight: 600, color: theme.palette.text.secondary }}>Kind</Typography>
+      <Typography variant="caption" sx={{ width: 124, fontWeight: 600, color: theme.palette.text.secondary }}>Status</Typography>
+      <Typography variant="caption" sx={{ width: 230, fontWeight: 600, color: theme.palette.text.secondary }}>Actions</Typography>
+    </Box>
+    {visibleExtensions.slice(0, page * pageSize).map((ext: any) => {
+      const downloading = isDownloadingThis(ext.id);
+      const label = downloading
+        ? "Downloading"
+        : ext.isActive
+          ? "Active"
+          : ext.isInstalled
+            ? "Installed"
+            : "Not installed";
+      const color = ext.isActive
+        ? theme.palette.success.main
+        : ext.isInstalled
+          ? theme.palette.warning.main
+          : theme.palette.text.disabled;
+      return (
+        <Box
+          key={ext.id}
+          sx={{
+            display: "flex",
+            flexWrap: { xs: "wrap", md: "nowrap" },
+            alignItems: "center",
+            gap: 1.5,
+            px: 2,
+            py: 1.5,
+            borderBottom: `1px solid ${theme.palette.divider}`,
+            "&:last-of-type": { borderBottom: "none" },
+            "&:hover": { bgcolor: `${theme.palette.primary.main}0f` },
+          }}
+        >
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0, flex: { md: 1.6 }, width: { xs: "100%", md: "auto" } }}>
+            <Avatar
+              src={ext.cover || ext.icon_url || undefined}
+              variant="rounded"
+              sx={{ width: 40, height: 40, bgcolor: `${theme.palette.primary.main}22`, color: theme.palette.primary.main }}
+            >
+              <ExtensionIcon fontSize="small" />
+            </Avatar>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body2" noWrap sx={{ fontWeight: 600, color: theme.palette.text.primary }}>
+                {ext.name}
+              </Typography>
+              <Typography variant="caption" noWrap sx={{ display: "block", color: theme.palette.text.secondary }}>
+                {ext.source_name || ext.description || ext.version || ""}
+              </Typography>
             </Box>
-            {!searchQuery.trim() && (
-                          <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-                            <Button
-                              variant="outlined"
-                              onClick={() => setPage((p) => p + 1)}
-                            >
-                              Load more
-                            </Button>
-                          </Box>
-                        )}
-                      </>
-                    )}
+          </Box>
+          <Typography variant="body2" sx={{ width: { md: 96 }, color: theme.palette.text.secondary, textTransform: "capitalize" }}>
+            {String(ext.kind || "comic")}
+          </Typography>
+          <Box sx={{ width: { md: 124 } }}>
+            <Chip label={label} size="small" sx={{ fontSize: "0.7rem", height: 22, bgcolor: `${color}22`, color }} />
+          </Box>
+          <Box sx={{ display: "flex", gap: 1, alignItems: "center", width: { md: 230 } }}>
+            {downloading ? (
+              <CircularProgress size={20} sx={{ color: theme.palette.primary.main }} />
+            ) : (
+              <>
+                {!ext.isInstalled ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => handleDownloadExtension(ext.id, ext.name, ext.source_id, ext.source_name)}
+                  >
+                    Install
+                  </Button>
+                ) : ext.isActive ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={!!activating}
+                    onClick={() => handleDeactivateExtension(ext.id, ext.name)}
+                  >
+                    Deactivate
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={!!activating}
+                    onClick={() => handleActivateExtension(ext.id, ext.name)}
+                  >
+                    Activate
+                  </Button>
+                )}
+                {ext.isInstalled && (
+                  <Tooltip title="Uninstall">
+                    <IconButton
+                      size="small"
+                      sx={{ color: theme.palette.error.main }}
+                      onClick={() =>
+                        setUninstallDialog({ open: true, extensionId: ext.id, extensionName: ext.name })
+                      }
+                    >
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+              </>
+            )}
+          </Box>
+        </Box>
+      );
+    })}
+  </Box>
+  {!searchQuery.trim() && (
+    <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+      <Button variant="outlined" onClick={() => setPage((p) => p + 1)}>
+        Load more
+      </Button>
+    </Box>
+  )}
+</>
+                            )}
                   </Box>
       <Snackbar
         open={snackbar.open}

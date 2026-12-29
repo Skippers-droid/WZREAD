@@ -1,0 +1,28 @@
+[data-ui="library.grid"] {
+  gap: 16px;
+  padding: 8px 0;
+}
+
+[data-ui="comic.card"] {
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(255, 122, 168, 0.25);
+}
+
+[data-ui="comic.card"]:hover {
+  box-shadow: 0 10px 32px rgba(255, 122, 168, 0.4);
+}
+
+[data-ui="library.header"] h6 {
+  color: #ff7aa8;
+}
+
+[data-ui="page.reader"] {
+  background-image: linear-gradient(180deg, rgba(255, 122, 168, 0.08), transparent 45%);
+}
+
+[data-ui="page.settings"] {
+  background-image: url(assets/sakura.png);
+  background-repeat: no-repeat;
+  background-position: top right;
+  background-size: 160px;
+}

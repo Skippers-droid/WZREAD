@@ -5,9 +5,10 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MenuIcon from '@mui/icons-material/Menu';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import PauseIcon from '@mui/icons-material/Pause';
 import StopIcon from '@mui/icons-material/Stop';
+import TranslateIcon from '@mui/icons-material/Translate';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import {
   ReadingDrawer,
   type ReadingMode,
@@ -45,6 +46,8 @@ interface ChapterControlsProps {
   onAutoScrollToggle: (enabled: boolean) => void;
   autoScrollPlaying: boolean;
   onAutoScrollPlayToggle: (playing: boolean) => void;
+  translateActive?: boolean;
+  onTranslateToggle?: () => void;
   ttsSpeaking: boolean;
   ttsPaused: boolean;
   onTtsSpeak: () => void;
@@ -77,8 +80,8 @@ export function ChapterControls(props: ChapterControlsProps) {
     onTtsToggle,
     autoScroll,
     onAutoScrollToggle,
-    autoScrollPlaying,
-    onAutoScrollPlayToggle,
+    translateActive,
+    onTranslateToggle,
     ttsSpeaking,
     ttsPaused,
     onTtsSpeak,
@@ -148,16 +151,27 @@ export function ChapterControls(props: ChapterControlsProps) {
           </IconButton>
         </Tooltip>
 
-        {!isPagedMode && (
-          <Tooltip title={autoScrollPlaying ? 'Pause auto scroll' : 'Start auto scroll'} placement="left">
-            <IconButton
-              onClick={() => onAutoScrollPlayToggle(!autoScrollPlaying)}
-              sx={btnSx}
-            >
-              {autoScrollPlaying ? <PauseIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
-            </IconButton>
-          </Tooltip>
-        )}
+        {(() => {
+          const active = Boolean(translateActive);
+          const handleTranslateToggle = () => {
+            onTranslateToggle?.();
+          };
+          return (
+            <Tooltip title={active ? 'Stop auto translate' : 'Start auto translate'} placement="left">
+              <IconButton
+                onClick={handleTranslateToggle}
+                sx={{
+                  ...btnSx,
+                  ...(active
+                    ? { border: '1px solid #4caf50', color: '#4caf50' }
+                    : {}),
+                }}
+              >
+                <TranslateIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          );
+        })()}
 
         {isNovel && ttsEnabled && (
           <>
@@ -166,7 +180,7 @@ export function ChapterControls(props: ChapterControlsProps) {
               placement="left"
             >
               <IconButton onClick={handleTtsToggleClick} sx={btnSx}>
-                {ttsSpeaking && !ttsPaused ? <PauseIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
+                {ttsSpeaking && !ttsPaused ? <PauseIcon fontSize="small" /> : <VolumeUpIcon fontSize="small" />}
               </IconButton>
             </Tooltip>
             {(ttsSpeaking || ttsPaused) && (

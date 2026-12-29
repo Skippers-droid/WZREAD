@@ -82,28 +82,32 @@ impl SourceService {
         source_link: &str,
         is_active: bool,
     ) -> Result<Source> {
-        let existing: Option<i64> = conn
+        let existing: Option<(String, String)> = conn
             .conn()
             .query_row(
-                "SELECT id FROM source WHERE source_link = ? OR source_name = ?",
-                params![source_link, source_name],
-                |row| row.get(0),
+                "SELECT source_name, source_link FROM source \
+                 WHERE lower(trim(source_name)) = lower(trim(?1)) OR trim(source_link) = trim(?2) \
+                 LIMIT 1",
+                params![source_name, source_link],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
             .ok();
 
-        let source_id = if let Some(id) = existing {
-            conn.conn().execute(
-                "UPDATE source SET source_name = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?",
-                params![source_name, if is_active { 1 } else { 0 }, id],
-            )?;
-            id
-        } else {
-            conn.conn().execute(
-                "INSERT INTO source (source_name, source_link, is_active) VALUES (?, ?, ?)",
-                params![source_name, source_link, if is_active { 1 } else { 0 }],
-            )?;
-            conn.conn().last_insert_rowid()
-        };
+        if let Some((existing_name, _)) = existing {
+            if existing_name.trim().eq_ignore_ascii_case(source_name.trim()) {
+                anyhow::bail!("A source named \"{}\" already exists", existing_name);
+            }
+            anyhow::bail!(
+                "A source with this link already exists (\"{}\")",
+                existing_name
+            );
+        }
+
+        conn.conn().execute(
+            "INSERT INTO source (source_name, source_link, is_active) VALUES (?, ?, ?)",
+            params![source_name, source_link, if is_active { 1 } else { 0 }],
+        )?;
+        let source_id = conn.conn().last_insert_rowid();
 
         let source = SourceService::stmt_query_source_by_id(conn, source_id)?;
 

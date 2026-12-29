@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { isTauriRuntime, rawTauriInvoke } from './runtime';
+import { getStoredAccount } from './account';
 
 export interface ServerFrame {
   id?: string | null;
@@ -25,26 +26,32 @@ class WsClient {
   private seq = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private serverInfo: { url: string; token: string } | null = null;
-  private nextAttemptAt = 0;
+    private nextAttemptAt = 0;
+    private authBlocked = false;
 
-  private scheduleReconnect(): void {
-    if (this.retryTimer || this.ws || this.connecting) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      void this.connect();
-    }, RECONNECT_DELAY);
-  }
+    private scheduleReconnect(): void {
+      if (this.retryTimer || this.ws || this.connecting || this.authBlocked) return;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        void this.connect();
+      }, RECONNECT_DELAY);
+    }
 
-  private async fetchServerInfo(): Promise<{ url: string; token: string } | null> {
-    if (this.serverInfo) {
-      return this.serverInfo;
+    private async fetchServerInfo(): Promise<{ url: string; token: string } | null> {
+      if (this.serverInfo) {
+        return this.serverInfo;
+      }
+      if (isTauriRuntime()) {
+        const info = await rawTauriInvoke<{ url: string; token: string } | null>('server_info');
+        if (info?.url && info?.token) {
+          this.serverInfo = info;
+        }
+        return this.serverInfo;
+      }
+      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+                this.serverInfo = { url: `${scheme}://${window.location.host}/ws`, token: '' };
+                return this.serverInfo;
     }
-    const info = await invoke<{ url: string; token: string } | null>('server_info');
-    if (info?.url && info?.token) {
-      this.serverInfo = info;
-    }
-    return this.serverInfo;
-  }
 
   private async connect(): Promise<WebSocket | null> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -89,16 +96,35 @@ class WsClient {
           this.authWaiters.push(resolve);
         });
         ws.send(
-          JSON.stringify({ id: 'auth', type: 'auth', payload: { token: info.token } }),
-        );
-        const ok = await authed;
-        if (!ok) {
-          ws.close();
-          this.scheduleReconnect();
-          return null;
-        }
+                  JSON.stringify({
+                    id: 'auth',
+                    type: 'auth',
+                    payload: {
+                      token: info.token,
+                      client: isTauriRuntime() ? 'host' : 'browser',
+                    },
+                  }),
+                );
+                const ok = await authed;
+                if (!ok) {
+                                  ws.close();
+                                  this.scheduleReconnect();
+                                  return null;
+                                }
         this.ws = ws;
-        return ws;
+                if (!isTauriRuntime()) {
+                  const account = getStoredAccount();
+                  if (account?.session) {
+                    ws.send(
+                      JSON.stringify({
+                        id: `account-auth-${this.seq++}`,
+                        type: 'account.auth',
+                        payload: { token: account.session },
+                      }),
+                    );
+                  }
+                }
+                return ws;
       } catch {
         this.scheduleReconnect();
         return null;
@@ -158,6 +184,25 @@ class WsClient {
     return true;
   }
 
+  private async tauriFallback(type: string, payload: any): Promise<any | undefined> {
+      if (!isTauriRuntime()) return undefined;
+      try {
+        if (type === 'events') return await rawTauriInvoke('events', payload ?? {});
+        if (type === 'settings.get') return await rawTauriInvoke('get_setting', payload ?? {});
+        if (type === 'settings.set') return await rawTauriInvoke('set_setting', payload ?? {});
+        if (
+          type === 'chapter.download' ||
+          type === 'chapter.downloads' ||
+          type === 'updates.latest' ||
+          type === 'reading_history' ||
+          type === 'tracked.comics'
+        ) {
+          return await rawTauriInvoke('events', { operation: type, payload: payload ?? {} });
+        }
+      } catch {}
+      return undefined;
+    }
+
   async request<T = any>(
     type: string,
     payload: any = {},
@@ -165,6 +210,8 @@ class WsClient {
   ): Promise<T | null> {
     const ws = await this.connect();
     if (!ws) {
+      const fallback = await this.tauriFallback(type, payload);
+      if (fallback !== undefined) return fallback as T | null;
       throw new Error('WebSocket unavailable');
     }
     const id = `ws-${Date.now()}-${this.seq++}`;

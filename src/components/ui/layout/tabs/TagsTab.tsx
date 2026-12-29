@@ -265,7 +265,7 @@ export function TagsTab() {
           <Typography variant="h5" sx={{ color: theme.palette.text.primary, fontWeight: 'bold' }}>
             {t('tags.title')}
           </Typography>
-          <Typography variant="body2" sx={{ color: theme.palette.text.secondary }}>
+          <Typography variant="body2" sx={{ color: theme.palette.text.secondary, display: { xs: 'none', sm: 'block' } }}>
             {t('tags.description')}
           </Typography>
         </Box>

@@ -1,28 +1,44 @@
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use tauri::State;
+
+use crate::sync::exchange::{apply_sync_payload, build_sync_payload};
 use crate::sync::{
-    db, pairing,
-    sessions::{accept_loop, get_session, start_mdns_advertiser, HostState},
-    ChangeRecord, DeletionTombstone,
+    db,
+    pairing::{self, SyncMsg},
+    sessions::{
+        accept_loop, next_session_id, register_session, remove_session, HostState, SyncSession,
+        SyncSessionState,
+    },
 };
 
 use crate::db::DbPool;
 
 static HOST: std::sync::OnceLock<Mutex<Option<HostState>>> = std::sync::OnceLock::new();
-static SESSIONS: std::sync::OnceLock<
-    Mutex<HashMap<u64, Arc<Mutex<crate::sync::sessions::SyncSession>>>>,
-> = std::sync::OnceLock::new();
+static PAIRING_CODE: std::sync::OnceLock<Mutex<Option<String>>> = std::sync::OnceLock::new();
 
 fn host_state() -> &'static Mutex<Option<HostState>> {
     HOST.get_or_init(|| Mutex::new(None))
 }
 
-fn sessions_map() -> &'static Mutex<HashMap<u64, Arc<Mutex<crate::sync::sessions::SyncSession>>>> {
-    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+fn pairing_code_slot() -> &'static Mutex<Option<String>> {
+    PAIRING_CODE.get_or_init(|| Mutex::new(None))
+}
+
+fn lan_address() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    let addr = socket.local_addr().ok()?;
+    Some(addr.ip().to_string())
+}
+
+fn sync_error_if_hosting() -> Result<(), String> {
+    if host_state().lock().unwrap().is_some() {
+        return Err("sync host already running".to_string());
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -37,17 +53,28 @@ pub async fn sync_status_value(pool: &DbPool) -> Result<Value, String> {
     let host = host_state().lock().unwrap();
     let is_host = host.is_some();
     let host_port = host.as_ref().map(|h| h.port);
-    let sessions = sessions_map().lock().unwrap();
-    let connected_peers = sessions.len();
-    let last_sync = db::get_last_sync(conn.conn()).map_err(|e| e.to_string())?;
     drop(host);
-    drop(sessions);
+    let pairing_code = pairing_code_slot().lock().unwrap().clone();
+    let connected_peers = {
+        let sessions = crate::sync::sessions::sessions_map().lock().unwrap();
+        sessions.len()
+    };
+    let last_sync = db::get_last_sync(conn.conn()).map_err(|e| e.to_string())?;
+    let host_url = match (is_host, host_port) {
+        (true, Some(port)) => match lan_address() {
+            Some(ip) => Some(format!("{ip}:{port}")),
+            None => Some(format!("127.0.0.1:{port}")),
+        },
+        _ => None,
+    };
 
     Ok(json!({
         "device_id": device_id,
         "device_name": device_name,
         "is_host": is_host,
         "host_port": host_port,
+        "host_url": host_url,
+        "pairing_code": pairing_code,
         "connected_peers": connected_peers,
         "last_sync": last_sync,
     }))
@@ -55,202 +82,154 @@ pub async fn sync_status_value(pool: &DbPool) -> Result<Value, String> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn sync_start_host(pool: State<'_, DbPool>, port: Option<u16>) -> Result<Value, String> {
-    let conn = crate::db::DbConn::get(&pool.inner()).map_err(|e| e.to_string())?;
+    sync_start_host_value(&pool, port).await
+}
+
+pub async fn sync_start_host_value(pool: &DbPool, port: Option<u16>) -> Result<Value, String> {
+    sync_error_if_hosting()?;
+
+    let conn = crate::db::DbConn::get(pool).map_err(|e| e.to_string())?;
     let device_id = db::get_device_id(conn.conn()).map_err(|e| e.to_string())?;
+    drop(conn);
+
     let port = port.unwrap_or(0);
     let listener = std::net::TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("failed to bind sync port: {e}"))?;
     let real_port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
-    start_mdns_advertiser(real_port);
+    let code = pairing::generate_code();
+    *pairing_code_slot().lock().unwrap() = Some(code.clone());
 
+    crate::sync::start_mdns_advertiser(real_port);
+
+    let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let state = HostState {
         port: real_port,
-        listener: listener.try_clone().ok(),
+        shutdown: Arc::clone(&shutdown),
     };
-    let mut host = host_state().lock().unwrap();
-    if host.is_some() {
-        return Err("sync host already running".to_string());
-    }
-    *host = Some(state);
-    drop(host);
+    *host_state().lock().unwrap() = Some(state);
 
+    let pool_clone = pool.clone();
+    let code_clone = code.clone();
     tauri::async_runtime::spawn(async move {
-        accept_loop(listener).await;
+        accept_loop(listener, pool_clone, code_clone, shutdown).await;
     });
+
+    let host_url = lan_address()
+        .map(|ip| format!("{ip}:{real_port}"))
+        .unwrap_or_else(|| format!("127.0.0.1:{real_port}"));
+
+    tracing::info!("Sync host started on {host_url}");
 
     Ok(json!({
         "success": true,
         "port": real_port,
+        "host_url": host_url,
+        "pairing_code": code,
         "device_id": device_id,
     }))
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn sync_stop_host() -> Result<Value, String> {
-    let mut host = host_state().lock().unwrap();
-    host.take();
+    sync_stop_host_value().await
+}
+
+pub async fn sync_stop_host_value() -> Result<Value, String> {
+    if let Some(host) = host_state().lock().unwrap().take() {
+        host.shutdown
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    *pairing_code_slot().lock().unwrap() = None;
     Ok(json!({ "success": true }))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn sync_discover(_timeout_secs: Option<u64>) -> Result<Value, String> {
-    Ok(json!({ "services": Vec::<crate::sync::sessions::JsonService>::new() }))
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn sync_pair(
+pub async fn sync_connect(
     pool: State<'_, DbPool>,
     peer_address: String,
-    code: Option<String>,
+    code: String,
 ) -> Result<Value, String> {
-    let conn = crate::db::DbConn::get(&pool.inner()).map_err(|e| e.to_string())?;
-    let device_id = db::get_device_id(conn.conn()).map_err(|e| e.to_string())?;
+    sync_connect_value(&pool, peer_address, code).await
+}
 
-    let addr: SocketAddr = peer_address
+pub async fn sync_connect_value(
+    pool: &DbPool,
+    peer_address: String,
+    code: String,
+) -> Result<Value, String> {
+    let trimmed = peer_address.trim().trim_start_matches("ws://").to_string();
+    let addr: SocketAddr = trimmed
         .parse()
-        .map_err(|e| format!("invalid peer address: {}", e))?;
+        .or_else(|_| {
+            let (host, port) = trimmed
+                .rsplit_once(':')
+                .ok_or_else(|| "host address must be ip:port".to_string())?;
+            if host.contains(':') {
+                return Err("bare IPv6 addresses are not supported; wrap them in brackets".to_string());
+            }
+            let port: u16 = port
+                .parse()
+                .map_err(|_| "host address port must be numeric".to_string())?;
+            std::net::ToSocketAddrs::to_socket_addrs(&(host, port))
+                .map_err(|e| format!("failed to resolve host: {e}"))?
+                .next()
+                .ok_or_else(|| "failed to resolve host".to_string())
+        })
+        .map_err(|e: String| format!("invalid host address: {e}"))?;
 
-    let device_id_clone = device_id.clone();
+    let conn = crate::db::DbConn::get(pool).map_err(|e| e.to_string())?;
+    let device_id = db::get_device_id(conn.conn()).map_err(|e| e.to_string())?;
+    drop(conn);
 
-    if let Some(code) = code {
-        let (session_id, shared_key) = pairing::run_pairing_joiner(addr, &code)
-            .await
-            .map_err(|e| e.to_string())?;
-        let session = Arc::new(Mutex::new(crate::sync::sessions::SyncSession {
-            id: session_id,
-            peer_address: peer_address.clone(),
-            shared_key: Some(shared_key),
-            device_id: device_id_clone,
-            state: crate::sync::sessions::SyncSessionState::Paired,
-        }));
-        crate::sync::sessions::register_session(session);
-        return Ok(json!({
-            "success": true,
-            "session_id": session_id,
-            "device_id": device_id,
-        }));
-    }
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .map_err(|e| format!("could not reach sync host at {addr}: {e}"))?;
 
-    let (session_id, code_out) = pairing::run_pairing_host(addr)
+    let key = pairing::exchange_shares_joiner(&mut stream, &code)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(json!({
-        "success": true,
-        "session_id": session_id,
-        "pairing_code": code_out,
-        "device_id": device_id,
-    }))
-}
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn sync_preview(pool: State<'_, DbPool>, session_id: u64) -> Result<Value, String> {
-    let conn = crate::db::DbConn::get(&pool.inner()).map_err(|e| e.to_string())?;
-    let session =
-        get_session(session_id).ok_or_else(|| format!("session {} not found", session_id))?;
+    let session_id = next_session_id();
+    let session = Arc::new(Mutex::new(SyncSession {
+        id: session_id,
+        peer_address: addr.to_string(),
+        shared_key: Some(key.clone()),
+        device_id: device_id.clone(),
+        state: SyncSessionState::Paired,
+    }));
+    register_session(session.clone());
 
-    let mut s = session.lock().unwrap();
-    let key = s
-        .shared_key
-        .take()
-        .ok_or_else(|| "session not paired".to_string())?;
+    let local_payload = build_sync_payload(pool, &device_id)?;
+    let encrypted = pairing::encrypt_payload(&key, &local_payload).map_err(|e| e.to_string())?;
+    pairing::write_sync_payload(&mut stream, &SyncMsg::Payload { encrypted })
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let local_state = db::load_sync_state(conn.conn(), &s.device_id).map_err(|e| e.to_string())?;
-    let cursor = db::get_last_sync_cursor(conn.conn()).map_err(|e| e.to_string())?;
+    let remote: SyncMsg = pairing::read_sync_payload(&mut stream)
+        .await
+        .map_err(|e| e.to_string())?;
+    let encrypted = match remote {
+        SyncMsg::Payload { encrypted } => encrypted,
+    };
+    let peer_payload =
+        pairing::decrypt_payload(&key, &encrypted).map_err(|e| e.to_string())?;
 
-    let changes: Vec<ChangeRecord> = local_state.changes_since(cursor);
-    let deletions: Vec<DeletionTombstone> = local_state.deletions_since(cursor);
+    let (applied, skipped) = apply_sync_payload(pool, &peer_payload, &device_id)?;
 
-    let preview = json!({
-        "changes": changes,
-        "deletions": deletions,
-        "device_id": s.device_id,
-    });
-    let encrypted =
-        pairing::encrypt_payload(&key, &preview).map_err(|e| e.to_string())?;
-    s.shared_key = Some(key);
+    session.lock().unwrap().state = SyncSessionState::Synced;
+    remove_session(session_id);
 
-    Ok(json!({
-        "success": true,
-        "change_count": changes.len(),
-        "deletion_count": deletions.len(),
-        "encrypted_preview": encrypted,
-    }))
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn sync_apply(
-    pool: State<'_, DbPool>,
-    session_id: u64,
-    encrypted_preview: String,
-) -> Result<Value, String> {
-    let mut conn = crate::db::DbConn::get(&pool.inner()).map_err(|e| e.to_string())?;
-    let session =
-        get_session(session_id).ok_or_else(|| format!("session {} not found", session_id))?;
-
-    let mut s = session.lock().unwrap();
-    let key = s
-        .shared_key
-        .take()
-        .ok_or_else(|| "session not paired".to_string())?;
-
-    let preview: Value =
-        pairing::decrypt_payload(&key, &encrypted_preview).map_err(|e| e.to_string())?;
-    let changes: Vec<ChangeRecord> = serde_json::from_value(
-        preview
-            .get("changes")
-            .cloned()
-            .unwrap_or(Value::Array(vec![])),
-    )
-    .map_err(|e| format!("invalid changes: {}", e))?;
-    let deletions: Vec<DeletionTombstone> = serde_json::from_value(
-        preview
-            .get("deletions")
-            .cloned()
-            .unwrap_or(Value::Array(vec![])),
-    )
-    .map_err(|e| format!("invalid deletions: {}", e))?;
-
-    let mut applied = 0i64;
-    let mut skipped = 0i64;
-
-    let tx = conn.conn_mut().transaction().map_err(|e| e.to_string())?;
-
-    for change in changes {
-        if db::apply_change(&tx, &change).map_err(|e| e.to_string())? {
-            applied += 1;
-        } else {
-            skipped += 1;
-        }
-    }
-    for tombstone in deletions {
-        if db::apply_deletion(&tx, &tombstone).map_err(|e| e.to_string())? {
-            applied += 1;
-        } else {
-            skipped += 1;
-        }
-    }
-
-    let now = chrono::Utc::now().to_rfc3339();
-    tx.execute(
-        "UPDATE sync_meta SET last_sync_at = ? WHERE device_id = ?",
-        rusqlite::params![&now, &s.device_id],
-    )
-    .map_err(|e| e.to_string())?;
-
-    tx.commit().map_err(|e| e.to_string())?;
-    s.shared_key = Some(key);
+    let peer_device = peer_payload
+        .get("device_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
 
     Ok(json!({
         "success": true,
+        "peer_device_id": peer_device,
         "applied": applied,
         "skipped": skipped,
     }))
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn sync_close_session(session_id: u64) -> Result<Value, String> {
-    let mut sessions = sessions_map().lock().unwrap();
-    sessions.remove(&session_id);
-    Ok(json!({ "success": true }))
 }

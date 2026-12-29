@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DownloadChapterInput } from '~/components/types/api';
 
@@ -32,8 +32,34 @@ export function downloadKeyFor(input: DownloadChapterInput): string {
   return `${input.extension_id}:${input.id}:${input.chapter_slug}`;
 }
 
+const QUEUE_STORAGE_KEY = 'wzread_download_queue';
+
+function loadStoredQueue(): DownloadQueueItem[] {
+  try {
+    const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.key === 'string')
+      .map((item) =>
+        item.status === 'downloading'
+          ? { ...item, status: 'error', error: 'Interrupted before completion' }
+          : item,
+      ) as DownloadQueueItem[];
+  } catch {
+    return [];
+  }
+}
+
 export function DownloadQueueProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<DownloadQueueItem[]>([]);
+  const [items, setItems] = useState<DownloadQueueItem[]>(() => loadStoredQueue());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(items));
+    } catch {}
+  }, [items]);
   const intervalsRef = useRef<Map<string, number>>(new Map());
   const inFlightRef = useRef<Map<string, Promise<any>>>(new Map());
   const queryClient = useQueryClient();

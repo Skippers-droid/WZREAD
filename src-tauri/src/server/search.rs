@@ -28,6 +28,7 @@ pub fn cancel(search_id: &str) -> bool {
 
 pub async fn run(
     ctx: &'static ServerCtx,
+    conn_id: u64,
     extension_id: &str,
     query_type: &str,
     query: Option<String>,
@@ -45,18 +46,18 @@ pub async fn run(
         let conn = match DbConn::get(&ctx.pool) {
             Ok(conn) => conn,
             Err(e) => {
-                hub().publish(ServerFrame::error(None, "search_failed", &e.to_string()));
+                hub().send_to_conn(conn_id, ServerFrame::error(None, "search_failed", &e.to_string()));
                 return search_id;
             }
         };
         let source = match SourceService::get_active_source(&conn) {
             Ok(Some(source)) => source,
             Ok(None) => {
-                hub().publish(ServerFrame::error(None, "search_failed", "No active source found"));
+                hub().send_to_conn(conn_id, ServerFrame::error(None, "search_failed", "No active source found"));
                 return search_id;
             }
             Err(e) => {
-                hub().publish(ServerFrame::error(None, "search_failed", &e.to_string()));
+                hub().send_to_conn(conn_id, ServerFrame::error(None, "search_failed", &e.to_string()));
                 return search_id;
             }
         };
@@ -83,11 +84,10 @@ pub async fn run(
     }
 
     if targets.is_empty() {
-        hub().publish(ServerFrame::error(
-            None,
-            "search_failed",
-            "No active extensions found",
-        ));
+        hub().send_to_conn(
+            conn_id,
+            ServerFrame::error(None, "search_failed", "No active extensions found"),
+        );
         return search_id;
     }
 
@@ -158,33 +158,39 @@ pub async fn run(
                 }
             };
 
-            hub().publish(ServerFrame::push(
-                "search.result",
-                serde_json::json!({
-                    "search_id": stream_search_id,
-                    "extension_id": eid,
-                    "success": success,
-                    "data": data,
-                    "total": total,
-                    "error": error,
-                    "result": raw,
-                    "duration_ms": duration_ms,
-                }),
-            ));
+            hub().send_to_conn(
+                conn_id,
+                ServerFrame::push(
+                    "search.result",
+                    serde_json::json!({
+                        "search_id": stream_search_id,
+                        "extension_id": eid,
+                        "success": success,
+                        "data": data,
+                        "total": total,
+                        "error": error,
+                        "result": raw,
+                        "duration_ms": duration_ms,
+                    }),
+                ),
+            );
         }
 
         if cancelled {
             set.abort_all();
         }
         CANCELS.lock().unwrap().remove(&stream_search_id);
-        hub().publish(ServerFrame::push(
-            "search.done",
-            serde_json::json!({
-                "search_id": stream_search_id,
-                "completed": completed,
-                "cancelled": cancelled,
-            }),
-        ));
+        hub().send_to_conn(
+            conn_id,
+            ServerFrame::push(
+                "search.done",
+                serde_json::json!({
+                    "search_id": stream_search_id,
+                    "completed": completed,
+                    "cancelled": cancelled,
+                }),
+            ),
+        );
     });
 
     search_id

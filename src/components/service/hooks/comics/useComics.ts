@@ -1,6 +1,6 @@
 import { invokeEvent, invokeEventBatch } from '../events/useAppEvents';
 import { socketRequest } from '~/api/socket';
-import { fetchAllSettings, fetchSetting } from '../settings/useSettings';
+import { fetchAllSettings } from '../settings/useSettings';
 import type { Comic, SaveComicInput } from '~/components/types/api';
 
 export async function fetchComics(): Promise<any[]> {
@@ -43,6 +43,30 @@ export async function fetchComicsWithTags(): Promise<{
     allComics.push(...groupComics);
   }
 
+  return { tags, groups, comics: allComics };
+}
+
+export async function fetchLibraryComics(): Promise<{
+  tags: string[];
+  groups: Record<string, any[]>;
+  comics: any[];
+}> {
+  const data = await invokeEvent<any[]>('get_library_comics', null);
+  let tags: string[] = [];
+  const groups: Record<string, any[]> = {};
+  for (const item of data) {
+    const keys = Object.keys(item);
+    const values = Object.values(item);
+    if (keys.length > 0 && keys[0] === 'tags') {
+      tags = values[0] as string[];
+    } else if (values.length > 0 && Array.isArray(values[0])) {
+      groups[keys[0]] = values[0];
+    }
+  }
+  const allComics: any[] = [];
+  for (const groupComics of Object.values(groups)) {
+    allComics.push(...groupComics);
+  }
   return { tags, groups, comics: allComics };
 }
 
@@ -96,14 +120,14 @@ export async function fetchDetailsBundle(
   id: string,
 ): Promise<DetailsBundle> {
   const trackedKey = 'tracked_manga_' + extension_id + '_' + id;
-  const [settings, results, trackedInfo] = await Promise.all([
+  const [settings, results] = await Promise.all([
     fetchAllSettings().catch(() => null),
     invokeEventBatch<any[]>([
       { operation: 'get_trackers', payload: { section: 'trackers' } },
       { operation: 'get_reading_history_ext', payload: { extension_id, id } },
     ]),
-    fetchSetting(trackedKey).catch(() => null),
   ]);
+  const trackedInfo = (settings as any)?.[trackedKey] ?? null;
   const byOperation = new Map<string, any>();
   for (const result of results) {
     if (result?.operation) {

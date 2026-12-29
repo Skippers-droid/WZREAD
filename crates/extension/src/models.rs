@@ -14,7 +14,7 @@ pub struct LoadedExtension {
     pub loaded_at: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Manifest {
     pub extensions: Vec<ManifestExtension>,
 }

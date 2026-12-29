@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -9,9 +9,14 @@ import {
   Tooltip,
   Button,
   TextField,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
   useTheme,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import { fetchAllSettings, fetchSetting, setSetting } from '~/components/service/hooks/settings/useSettings';
 
 export type ReadingMode = 'long-strip' | 'long-strip-gap' | 'paged-rtl' | 'paged-ltr';
 
@@ -30,6 +35,13 @@ export interface NovelReadingSettings {
   readingRuler: boolean;
   translateEnabled?: boolean;
   translateFrom?: string;
+  translateApiUrl?: string;
+  translateApiKey?: string;
+  translateModel?: string;
+  translateTo?: string;
+  translateDepth?: number;
+  ttsTone?: number;
+  ttsSpeed?: number;
 }
 
 export interface ComicReadingSettings {
@@ -47,11 +59,13 @@ export interface ComicDisplaySettings {
   oneScreenScroll: boolean;
   autoScroll: boolean;
   autoScrollSpeed: number;
+  autoNextChapter: boolean;
   translateEnabled: boolean;
   translateApiUrl: string;
   translateApiKey: string;
   translateModel: string;
   translateFrom: string;
+  translateTo: string;
   translateDepth: number;
 }
 
@@ -61,11 +75,13 @@ export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
   oneScreenScroll: false,
   autoScroll: false,
   autoScrollSpeed: 60,
+  autoNextChapter: false,
   translateEnabled: false,
   translateApiUrl: '',
   translateApiKey: '',
   translateModel: '',
   translateFrom: '',
+  translateTo: 'English',
   translateDepth: 2,
 };
 
@@ -82,6 +98,21 @@ export const TRANSLATE_SOURCE_LANGUAGES: Array<{ value: string; label: string }>
   { value: 'thai', label: 'Thai' },
   { value: 'vietnamese', label: 'Vietnamese' },
   { value: 'russian', label: 'Russian' },
+];
+
+export const TRANSLATE_TARGET_LANGUAGES: string[] = [
+  'English',
+  'Japanese',
+  'Korean',
+  'Chinese',
+  'Spanish',
+  'French',
+  'German',
+  'Portuguese',
+  'Indonesian',
+  'Thai',
+  'Vietnamese',
+  'Russian',
 ];
 
 export function buildComicFilter(settings?: ComicDisplaySettings | null): string {
@@ -199,6 +230,76 @@ export function ReadingDrawer({
   const [isCustomMode, setIsCustomMode] = useState(novelSettings?.preset === 'custom');
   const [, setComicCustomSpacing] = useState(comicSettings?.spacing ?? 'normal');
   const [comicIsCustomMode] = useState(comicSettings?.preset === 'custom');
+  const [ttsProvider, setTtsProvider] = useState<'browser' | 'api'>('browser');
+  const [ttsMode, setTtsMode] = useState<'whole' | 'one-by-one'>('one-by-one');
+  const [ttsApiUrl, setTtsApiUrl] = useState('');
+  const [ttsModel, setTtsModel] = useState('');
+  const [ttsApiKey, setTtsApiKey] = useState('');
+  const [ttsCustomFields, setTtsCustomFields] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const ttsTimers = useRef<Record<string, number>>({});
+
+  const saveTtsSetting = (key: string, value: any) => {
+    const timers = ttsTimers.current;
+    if (timers[key]) window.clearTimeout(timers[key]);
+    timers[key] = window.setTimeout(() => {
+      delete timers[key];
+      void setSetting(key, value);
+    }, 600);
+  };
+
+  useEffect(() => {
+    const handler = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', handler);
+    handler();
+    return () => document.removeEventListener('fullscreenchange', handler);
+  }, []);
+
+  const toggleFullscreen = async (enabled: boolean) => {
+    try {
+      if (enabled) {
+        if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    (async () => {
+      try {
+        const all = await fetchAllSettings();
+        if (!active || !all) return;
+        if (all.tts_provider === 'api' || all.tts_provider === 'browser') setTtsProvider(all.tts_provider);
+        if (all.tts_mode === 'whole' || all.tts_mode === 'one-by-one') setTtsMode(all.tts_mode);
+        if (all.tts_api_url) setTtsApiUrl(String(all.tts_api_url));
+        if (all.tts_model) setTtsModel(String(all.tts_model));
+        const storedKey = await fetchSetting('tts_api_key');
+        if (active && typeof storedKey === 'string') setTtsApiKey(storedKey);
+        const rawFields = all.tts_custom_fields;
+        if (rawFields) {
+          setTtsCustomFields(typeof rawFields === 'string' ? rawFields : JSON.stringify(rawFields));
+        }
+      } catch {
+        return;
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      const timers = ttsTimers.current;
+      for (const key of Object.keys(timers)) {
+        window.clearTimeout(timers[key]);
+      }
+      ttsTimers.current = {};
+    };
+  }, []);
 
   useEffect(() => {
     if (novelSettings && !isCustomMode) {
@@ -314,6 +415,17 @@ export function ReadingDrawer({
         </Box>
         
         <Box sx={{ flex: 1, overflow: 'auto', p: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+            <Box>
+              <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                Full screen
+              </Typography>
+              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                Read without the app chrome
+              </Typography>
+            </Box>
+            <Switch checked={isFullscreen} onChange={(e) => void toggleFullscreen(e.target.checked)} />
+          </Box>
           {isNovel ? (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               <Box>
@@ -419,7 +531,7 @@ export function ReadingDrawer({
                   Playback controls appear in the chapter sidebar when enabled.
                 </Typography>
                 <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: 1.5 }}>
-                  Default uses your browser’s built-in voices. Choose API in Settings → Sources to read novels aloud through a custom TTS endpoint.
+                  Default uses your browser’s built-in voices. Choose API to read novels aloud through a custom TTS endpoint.
                 </Typography>
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <Box>
@@ -427,7 +539,7 @@ export function ReadingDrawer({
                       Enable Text-to-Speech
                     </Typography>
                     <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                      Uses the TTS service configured in Settings → Sources
+                      Uses the TTS service configured below
                     </Typography>
                   </Box>
                   <Switch
@@ -465,37 +577,211 @@ export function ReadingDrawer({
                         onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, readingRuler: e.target.checked })}
                       />
                     </Box>
-                    <Divider sx={{ mt: 2, mb: 1.5 }} />
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
-                      Auto Translate
-                    </Typography>
-                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-                      <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                        Translate each paragraph automatically using the translation API
-                      </Typography>
-                      <Switch
-                        checked={novelSettings?.translateEnabled ?? false}
-                        onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateEnabled: e.target.checked })}
-                      />
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 2 }}>
+                      <FormControl fullWidth size="small">
+                        <InputLabel>Service</InputLabel>
+                        <Select
+                          value={ttsProvider}
+                          label="Service"
+                          onChange={(e) => {
+                            const value = e.target.value as 'browser' | 'api';
+                            setTtsProvider(value);
+                            saveTtsSetting('tts_provider', value);
+                          }}
+                        >
+                          <MenuItem value="browser">Browser (built-in)</MenuItem>
+                          <MenuItem value="api">API</MenuItem>
+                        </Select>
+                      </FormControl>
+                      {ttsProvider === 'browser' && (
+                        <>
+                          <FormControl fullWidth size="small">
+                            <InputLabel>Browser tone</InputLabel>
+                            <Select
+                              value={novelSettings?.ttsTone ?? 0}
+                              label="Browser tone"
+                              onChange={(e) =>
+                                onNovelSettingsChange?.({
+                                  ...novelSettings!,
+                                  ttsTone: Number(e.target.value),
+                                })
+                              }
+                            >
+                              {[0, 1, 2, 3, 4, 5].map((tone) => (
+                                <MenuItem key={tone} value={tone}>
+                                  Tone {tone + 1}
+                                </MenuItem>
+                              ))}
+                            </Select>
+                          </FormControl>
+                          <Typography variant="body2" sx={{ color: theme.palette.text.secondary }}>
+                            Browser speed: {(novelSettings?.ttsSpeed ?? 1).toFixed(2)}
+                          </Typography>
+                          <Slider
+                            value={novelSettings?.ttsSpeed ?? 1}
+                            onChange={(_, v) =>
+                              onNovelSettingsChange?.({
+                                ...novelSettings!,
+                                ttsSpeed: v as number,
+                              })
+                            }
+                            min={0.5}
+                            max={2}
+                            step={0.05}
+                            sx={{ color: theme.palette.text.secondary }}
+                          />
+                        </>
+                      )}
+                      {ttsProvider === 'api' && (
+                        <>
+                          <FormControl fullWidth size="small">
+                            <InputLabel>Send Mode</InputLabel>
+                            <Select
+                              value={ttsMode}
+                              label="Send Mode"
+                              onChange={(e) => {
+                                const value = e.target.value as 'whole' | 'one-by-one';
+                                setTtsMode(value);
+                                saveTtsSetting('tts_mode', value);
+                              }}
+                            >
+                              <MenuItem value="one-by-one">One by one</MenuItem>
+                              <MenuItem value="whole">Whole chapter</MenuItem>
+                            </Select>
+                          </FormControl>
+                          <TextField
+                            label="API URL"
+                            size="small"
+                            fullWidth
+                            placeholder="https://api.example.com/v1/audio/speech"
+                            value={ttsApiUrl}
+                            onChange={(e) => {
+                              setTtsApiUrl(e.target.value);
+                              saveTtsSetting('tts_api_url', e.target.value);
+                            }}
+                          />
+                          <TextField
+                            label="Model"
+                            size="small"
+                            fullWidth
+                            placeholder="tts-1"
+                            value={ttsModel}
+                            onChange={(e) => {
+                              setTtsModel(e.target.value);
+                              saveTtsSetting('tts_model', e.target.value);
+                            }}
+                          />
+                          <TextField
+                            label="API Key"
+                            size="small"
+                            fullWidth
+                            type="password"
+                            value={ttsApiKey}
+                            onChange={(e) => {
+                              setTtsApiKey(e.target.value);
+                              saveTtsSetting('tts_api_key', e.target.value);
+                            }}
+                          />
+                          <TextField
+                            label="Custom fields (JSON)"
+                            size="small"
+                            fullWidth
+                            placeholder='{"voice": "alloy"}'
+                            multiline
+                            minRows={2}
+                            value={ttsCustomFields}
+                            onChange={(e) => {
+                              setTtsCustomFields(e.target.value);
+                              saveTtsSetting('tts_custom_fields', e.target.value);
+                            }}
+                          />
+                        </>
+                      )}
                     </Box>
-                    {(novelSettings?.translateEnabled ?? false) && (
-                      <TextField
-                        select
-                        label="Translate from"
-                        size="small"
-                        fullWidth
-                        SelectProps={{ native: true }}
-                        value={novelSettings?.translateFrom ?? ''}
-                        onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateFrom: e.target.value })}
-                      >
-                        {TRANSLATE_SOURCE_LANGUAGES.map((lang) => (
-                          <option key={lang.value} value={lang.value}>
-                            {lang.label}
-                          </option>
-                        ))}
-                      </TextField>
-                    )}
                   </>
+                )}
+                <Divider sx={{ mt: 2, mb: 1.5 }} />
+                <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+                  Auto Translate
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                    Translate each paragraph automatically using the translation API. When Text-to-Speech is active, the next paragraphs are translated as each one finishes.
+                  </Typography>
+                  <Switch
+                    checked={novelSettings?.translateEnabled ?? false}
+                    onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateEnabled: e.target.checked })}
+                  />
+                </Box>
+                {(novelSettings?.translateEnabled ?? false) && (
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    <TextField
+                      label="API URL"
+                      size="small"
+                      fullWidth
+                      placeholder="https://api.openai.com/v1"
+                      value={novelSettings?.translateApiUrl ?? ''}
+                      onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateApiUrl: e.target.value })}
+                    />
+                    <TextField
+                      label="API Key"
+                      size="small"
+                      fullWidth
+                      type="password"
+                      value={novelSettings?.translateApiKey ?? ''}
+                      onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateApiKey: e.target.value })}
+                    />
+                    <TextField
+                      label="Model"
+                      size="small"
+                      fullWidth
+                      placeholder="gpt-4o-mini"
+                      value={novelSettings?.translateModel ?? ''}
+                      onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateModel: e.target.value })}
+                    />
+                    <TextField
+                      select
+                      label="Translate from"
+                      size="small"
+                      fullWidth
+                      SelectProps={{ native: true }}
+                      value={novelSettings?.translateFrom ?? ''}
+                      onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateFrom: e.target.value })}
+                    >
+                      {TRANSLATE_SOURCE_LANGUAGES.map((lang) => (
+                        <option key={lang.value} value={lang.value}>
+                          {lang.label}
+                        </option>
+                      ))}
+                    </TextField>
+                    <TextField
+                      select
+                      label="Translate to"
+                      size="small"
+                      fullWidth
+                      SelectProps={{ native: true }}
+                      value={novelSettings?.translateTo ?? 'English'}
+                      onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateTo: e.target.value })}
+                    >
+                      {TRANSLATE_TARGET_LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                    </TextField>
+                    <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
+                      Translation depth: {novelSettings?.translateDepth ?? 3} paragraphs
+                    </Typography>
+                    <Slider
+                      value={novelSettings?.translateDepth ?? 3}
+                      onChange={(_, v) => onNovelSettingsChange?.({ ...novelSettings!, translateDepth: v as number })}
+                      min={1}
+                      max={10}
+                      step={1}
+                      marks
+                      sx={{ width: '100%', color: theme.palette.text.secondary }}
+                    />
+                  </Box>
                 )}
               </Box>
 
@@ -664,6 +950,26 @@ export function ReadingDrawer({
                         </option>
                       ))}
                     </TextField>
+                    <TextField
+                      select
+                      label="Translate to"
+                      size="small"
+                      fullWidth
+                      SelectProps={{ native: true }}
+                      value={comicDisplaySettings?.translateTo ?? 'English'}
+                      onChange={(e) =>
+                        onComicDisplaySettingsChange?.({
+                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                          translateTo: e.target.value,
+                        })
+                      }
+                    >
+                      {TRANSLATE_TARGET_LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                    </TextField>
                     <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
                       Depth of text translate: {comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth}
                     </Typography>
@@ -744,6 +1050,26 @@ export function ReadingDrawer({
                     />
                   </Box>
                 )}
+
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 2 }}>
+                  <Box>
+                    <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                      Automatic next chapter
+                    </Typography>
+                    <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                      Load the next chapter 3 seconds after reaching the bottom
+                    </Typography>
+                  </Box>
+                  <Switch
+                    checked={comicDisplaySettings?.autoNextChapter ?? false}
+                    onChange={(e) =>
+                      onComicDisplaySettingsChange?.({
+                        ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                        autoNextChapter: e.target.checked,
+                      })
+                    }
+                  />
+                </Box>
               </Box>
             </Box>
           )}

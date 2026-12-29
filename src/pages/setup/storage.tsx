@@ -3,6 +3,7 @@ import { Box, Button, Card, CardContent, CircularProgress, Alert, Typography, us
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeEvent } from '~/components';
+import { isTauriRuntime } from '~/api/runtime';
 
 interface StorageSetupPageProps {
   onComplete: () => void;
@@ -60,6 +61,7 @@ export function StorageSetupPage({ onComplete, onBack }: StorageSetupPageProps) 
   };
 
   const handlePickFolder = async () => {
+    if (!isTauriRuntime()) return;
     try {
       const result = await invoke<{ uri: string; path: string } | null>(
         'pick_storage_folder'

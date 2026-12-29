@@ -154,6 +154,7 @@ pub fn shutdown() {
     }
 
     if let Some(pid) = pid {
+        let _ = pid;
         if child.try_wait().map(|v| v.is_none()).unwrap_or(true) {
             #[cfg(target_os = "windows")]
             {

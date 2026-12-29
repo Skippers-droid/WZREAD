@@ -109,13 +109,9 @@
 
             await new Promise((resolve) => setTimeout(resolve, MIN_SPLASH_MS));
 
-            // Navigate the same window from splash to the main app (no Rust command needed).
+            // Navigate the same window from splash to the main app.
             try {
-                if (getCurrentWindow) {
-                    await getCurrentWindow().navigate('index.html');
-                } else {
-                    window.location.href = 'index.html';
-                }
+                window.location.replace('index.html');
             } catch (err) {
                 console.error('Failed to navigate to main app:', err);
                 window.location.href = 'index.html';

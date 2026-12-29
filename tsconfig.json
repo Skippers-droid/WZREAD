@@ -18,7 +18,8 @@
     "types": ["vite/client"],
     "paths": {
       "~/*": ["./src/*"],
-      "~/components": ["./src/components/"]
+      "~/components": ["./src/components/"],
+      "@tauri-apps/api/core": ["./src/api/invoke-shim.ts"]
     }
   },
   "include": ["src"],

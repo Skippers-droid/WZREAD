@@ -10,6 +10,7 @@ import {
 } from '@mui/material';
 import { DetailsInfo } from '~/components/ui/layout/hero/info/detailsInfo';
 import { useDetails } from '~/components/service/hooks';
+import { ThemeSlot } from '~/components/ui/theme/ThemeSlot';
 
 export function Details() {
   const theme = useTheme();
@@ -66,10 +67,10 @@ export function Details() {
 
   return (
     <Box
+      data-ui="page.details"
       sx={{
         display: 'flex',
         position: 'relative',
-        overflow: 'hidden',
         '&::before': {
           content: '""',
           position: 'absolute',
@@ -87,10 +88,8 @@ export function Details() {
       <CssBaseline />
 
       <Box
-        component="main"
         sx={{
           flexGrow: 1,
-          overflow: 'auto',
           p: { xs: 2, md: 4 },
           position: 'relative',
           zIndex: 1,
@@ -121,6 +120,7 @@ export function Details() {
             isTracking={isTracking}
           />
         </Container>
+        <ThemeSlot name="comic.details.bottom" />
       </Box>
 
       <Snackbar

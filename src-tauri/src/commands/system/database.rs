@@ -38,48 +38,9 @@ fn save_logs(filename: &str, text: &str) -> Result<String, String> {
 }
 
 #[cfg(target_os = "android")]
-mod android_logs {
-    use jni::objects::{JObject, JValue};
-    use jni::{JavaVM};
-
-    pub fn save_to_downloads(filename: &str, text: &str) -> Result<String, String> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(ctx.vm() as *mut _) }.map_err(|e| format!("JNI init failed: {e}"))?;
-        let mut env = vm
-            .attach_current_thread()
-            .map_err(|e| format!("JNI attach failed: {e}"))?;
-        let activity = unsafe { JObject::from_raw(ctx.context() as *mut _) };
-        let j_filename = env
-            .new_string(filename)
-            .map_err(|e| format!("JNI string failed: {e}"))?;
-        let j_text = env.new_string(text).map_err(|e| format!("JNI string failed: {e}"))?;
-        let result = env
-            .call_static_method(
-                "com/whitzscott/wzread/LogSaver",
-                "saveToDownloads",
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                &[
-                    JValue::Object(&activity),
-                    JValue::Object(&j_filename),
-                    JValue::Object(&j_text),
-                ],
-            )
-            .map_err(|e| format!("LogSaver failed: {e}"))?;
-        let path = result
-            .l()
-            .map_err(|e| format!("LogSaver result failed: {e}"))?
-            .into();
-        let s: String = env
-            .get_string(&path)
-            .map_err(|e| format!("LogSaver path failed: {e}"))?
-            .into();
-        Ok(s)
-    }
-}
-
-#[cfg(target_os = "android")]
 fn save_logs(filename: &str, text: &str) -> Result<String, String> {
-    android_logs::save_to_downloads(filename, text)
+    crate::android_jni::save_to_downloads(filename, text)
+        .ok_or_else(|| "LogSaver failed: StorageSaver class or call unavailable".to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -89,6 +50,20 @@ pub async fn export_logs_to_downloads() -> Result<String, String> {
         .map_err(|e| format!("Log collection failed: {e}"))??;
     let filename = format!("wzread-logs-{}.txt", Local::now().format("%Y%m%d-%H%M%S"));
     save_logs(&filename, &text)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_text_to_downloads(filename: String, text: String) -> Result<String, String> {
+    let safe = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect::<String>();
+    let name = if safe.is_empty() {
+        "wzread-export.txt".to_string()
+    } else {
+        safe
+    };
+    save_logs(&name, &text)
 }
 
 #[tauri::command(rename_all = "snake_case")]

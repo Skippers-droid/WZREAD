@@ -110,7 +110,7 @@ export function ChapterDownloadButton({
               queueItem?.status === 'error'
                 ? theme.palette.error.main
                 : isDownloading
-                  ? theme.palette.primary.main
+                  ? '#ffffff'
                   : theme.palette.text.secondary,
           }}
         >
@@ -120,7 +120,7 @@ export function ChapterDownloadButton({
             <DownloadIcon fontSize="small" />
           )}
         </IconButton>
-        {isDownloading && <DownloadRing progress={progress} stroke={theme.palette.primary.main} />}
+        {isDownloading && <DownloadRing progress={progress} stroke="#ffffff" />}
       </Box>
     </Tooltip>
   );

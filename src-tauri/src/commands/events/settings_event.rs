@@ -46,6 +46,7 @@ pub(crate) async fn dispatch(
     let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
 
     match operation {
+        "tracked.comics" => tracked_comics_value(&conn),
         "get_settings" => {
             let include: Option<Vec<String>> = payload
                 .get("include")

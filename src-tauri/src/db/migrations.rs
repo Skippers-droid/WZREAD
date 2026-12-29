@@ -41,6 +41,14 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
+        DELETE FROM source
+            WHERE id NOT IN (
+                SELECT MIN(id) FROM source GROUP BY source_link
+            );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_source_link_unique
+            ON source(source_link);
+
         CREATE TABLE IF NOT EXISTS loaded_extension (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             source_id INTEGER NOT NULL,
@@ -318,7 +326,6 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         }
     }
 
-    // New columns for library update tracking
     for (column, definition) in [
         ("chapters_synced_at", "TEXT"),
         ("fail_count", "INTEGER DEFAULT 0"),
@@ -338,7 +345,6 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         }
     }
 
-    // New table: library_chapters - stores all chapters per comic for diffing
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS library_chapters (

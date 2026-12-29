@@ -153,7 +153,7 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
   const handleCardClick = useCallback((extensionId: string, item: any) => {
     const identifier = item.slug || item.id
     if (identifier) {
-      navigate(`/details/${extensionId}/${identifier}`)
+      navigate(`/details/${encodeURIComponent(extensionId)}/${encodeURIComponent(identifier)}`)
       handleClose()
     }
   }, [navigate, handleClose])
@@ -315,18 +315,19 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
               sx={{
                 '& .MuiToggleButton-root': {
                   color: theme.palette.text.secondary,
-                  borderColor: theme.palette.divider,
+                  bgcolor: 'transparent',
+                  border: 'none',
                   textTransform: 'none',
                   fontSize: '0.75rem',
                   px: 1.5,
                   py: 0.5,
-                  '&.Mui-selected': {
-                    color: theme.palette.primary.main,
-                    backgroundColor: `${theme.palette.primary.main}1a`,
-                    borderColor: theme.palette.primary.main,
-                  },
                   '&:hover': {
-                    backgroundColor: theme.palette.action.hover,
+                    bgcolor: 'transparent',
+                  },
+                  '&.Mui-selected': {
+                    color: theme.palette.text.primary,
+                    bgcolor: 'transparent',
+                    border: 'none',
                   },
                 },
               }}
@@ -349,18 +350,19 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
               sx={{
                 '& .MuiToggleButton-root': {
                   color: theme.palette.text.secondary,
-                  borderColor: theme.palette.divider,
+                  bgcolor: 'transparent',
+                  border: 'none',
                   textTransform: 'none',
                   fontSize: '0.75rem',
                   px: 1.5,
                   py: 0.5,
-                  '&.Mui-selected': {
-                    color: theme.palette.primary.main,
-                    backgroundColor: `${theme.palette.primary.main}1a`,
-                    borderColor: theme.palette.primary.main,
-                  },
                   '&:hover': {
-                    backgroundColor: theme.palette.action.hover,
+                    bgcolor: 'transparent',
+                  },
+                  '&.Mui-selected': {
+                    color: theme.palette.text.primary,
+                    bgcolor: 'transparent',
+                    border: 'none',
                   },
                 },
               }}

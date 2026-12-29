@@ -29,12 +29,33 @@
       textarea {
         font-family: inherit;
       }
+
+      @font-face {
+        font-family: 'Open-Dyslexic';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: local('Open-Dyslexic'), url('https://fonts.cdnfonts.com/s/29616/open-dyslexic.woff') format('woff');
+      }
+
+      main {
+        overscroll-behavior: contain;
+      }
+
+      @media (max-width: 700px) {
+        *,
+        *::before,
+        *::after {
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+        }
+      }
     </style>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Comic+Neue:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Comic+Neue:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&family=Lexend:wght@300..700&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap"
       rel="stylesheet"
     />
   </head>

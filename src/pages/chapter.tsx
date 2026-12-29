@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from 'react-router-dom';
-import { Box, CssBaseline, CircularProgress, useTheme } from '@mui/material';
-import { useState, useEffect, useCallback, type MouseEvent } from 'react';
+import { Box, Button, CssBaseline, CircularProgress, useTheme } from '@mui/material';
+import { useState, useEffect, useCallback, useMemo, type MouseEvent } from 'react';
 import {
   useChapterLoading,
   useChapterReaderState,
@@ -13,7 +13,9 @@ import {
   cloudflareCloseChallenge,
   cloudflareStoreCookies,
   cloudflareGetCookies,
+  useNovelTTS,
 } from '~/components';
+import { fetchAllSettings, fetchSetting } from '~/components/service/hooks/settings/useSettings';
 import { readerScroller } from '~/components/service/hooks/reader/scroller';
 import { useAppSettings } from '../context';
 import {
@@ -27,11 +29,14 @@ export function Chapter() {
   const theme = useTheme();
   const { font } = useAppSettings();
   const navigate = useNavigate();
-  const { extensionId, id, chapterNumber } = useParams<{
+  const { extensionId, id: routeId, chapterNumber } = useParams<{
     extensionId: string;
     id: string;
     chapterNumber: string;
   }>();
+  const id = routeId && routeId.startsWith('lib:/') && !routeId.startsWith('lib://')
+    ? `lib://${routeId.slice(5)}`
+    : routeId;
 
   const {
     readingMode,
@@ -74,6 +79,51 @@ export function Chapter() {
 
   const comicLoading = !chapterBundle;
 
+  const [ttsOptions, setTtsOptions] = useState<{
+    provider: 'browser' | 'api';
+    mode: 'whole' | 'one-by-one';
+    apiUrl: string;
+    model: string;
+    apiKey: string;
+  }>({ provider: 'browser', mode: 'one-by-one', apiUrl: '', model: '', apiKey: '' });
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const all: any = await fetchAllSettings();
+        if (!active || !all) return;
+        const key = await fetchSetting('tts_api_key').catch(() => null);
+        if (!active) return;
+        setTtsOptions({
+          provider: all.tts_provider === 'api' ? 'api' : 'browser',
+          mode: all.tts_mode === 'whole' ? 'whole' : 'one-by-one',
+          apiUrl: String(all.tts_api_url ?? ''),
+          model: String(all.tts_model ?? ''),
+          apiKey: typeof key === 'string' ? key : '',
+        });
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const ttsParagraphs = useMemo(
+    () => novelParagraphs.map((p) => p.text).filter((t) => t.trim().length > 0),
+    [novelParagraphs],
+  );
+  const novelTts = useNovelTTS(ttsParagraphs, isNovelBook, {
+    provider: ttsOptions.provider,
+    mode: ttsOptions.mode,
+    apiUrl: ttsOptions.apiUrl || undefined,
+    model: ttsOptions.model || undefined,
+    apiKey: ttsOptions.apiKey || undefined,
+    speed: novelSettings.ttsSpeed,
+    tone: novelSettings.ttsTone,
+  });
+
+
   // --- Reading progress ---
   const {
     currentPage,
@@ -93,6 +143,17 @@ export function Chapter() {
   // --- Navigation / scroll ---
   const isPagedMode = readingMode.startsWith('paged-') && !isNovelBook;
   const [autoScrollPlaying, setAutoScrollPlaying] = useState(false);
+  const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
+  const [translateActive, setTranslateActive] = useState(false);
+
+  const effectiveNovelSettings = useMemo(
+    () => ({ ...novelSettings, translateEnabled: novelSettings.translateEnabled && translateActive }),
+    [novelSettings, translateActive],
+  );
+  const effectiveComicSettings = useMemo(
+    () => ({ ...comicDisplaySettings, translateEnabled: comicDisplaySettings.translateEnabled && translateActive }),
+    [comicDisplaySettings, translateActive],
+  );
 
   useEffect(() => {
     if (!comicDisplaySettings.autoScroll || isPagedMode) {
@@ -117,17 +178,22 @@ export function Chapter() {
 
   const handleContentClick = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
-      if (isPagedMode) return;
+      if (isPagedMode || isNovelBook) return;
       const target = e.target as HTMLElement;
       if (target.closest('button,a,input,video,select,textarea')) return;
       const scroller = readerScroller();
       if (comicDisplaySettings.autoScroll) {
         setAutoScrollPlaying((playing) => !playing);
       } else if (comicDisplaySettings.oneScreenScroll) {
-        scroller.scrollBy({ top: scroller.clientHeight * 0.9, behavior: 'smooth' });
+        const rect = scroller.getBoundingClientRect();
+        const viewportHeight = rect.height > 0 ? rect.height : window.innerHeight;
+        const middle = rect.height > 0 ? rect.top + rect.height / 2 : window.innerHeight / 2;
+        const pressedTop = e.clientY < middle;
+        const delta = viewportHeight * 0.9;
+        scroller.scrollBy({ top: pressedTop ? -delta : delta, behavior: 'smooth' });
       }
     },
-    [isPagedMode, comicDisplaySettings.autoScroll, comicDisplaySettings.oneScreenScroll],
+    [isPagedMode, isNovelBook, comicDisplaySettings.autoScroll, comicDisplaySettings.oneScreenScroll],
   );
 
   const {
@@ -159,7 +225,7 @@ export function Chapter() {
     videoSource,
     onNextChapter: () => {
       const nextChapter = parseInt(chapterNumber || '0') + 1;
-      navigate(`/chapter/${extensionId}/${id}/${nextChapter}`);
+      navigate(`/chapter/${encodeURIComponent(extensionId || '')}/${encodeURIComponent(id || '')}/${nextChapter}`);
     },
   });
 
@@ -201,19 +267,49 @@ export function Chapter() {
 
   const handleNextChapter = useCallback(() => {
     const nextChapter = parseInt(chapterNumber || '0') + 1;
-    navigate(`/chapter/${extensionId}/${id}/${nextChapter}`);
+    navigate(`/chapter/${encodeURIComponent(extensionId || '')}/${encodeURIComponent(id || '')}/${nextChapter}`);
   }, [extensionId, id, chapterNumber, navigate]);
 
   const handlePrevChapter = useCallback(() => {
     const prevChapter = parseInt(chapterNumber || '0') - 1;
     const minChapter = isNovelBook ? 0 : 1;
     if (prevChapter >= minChapter) {
-      navigate(`/chapter/${extensionId}/${id}/${prevChapter}`);
+      navigate(`/chapter/${encodeURIComponent(extensionId || '')}/${encodeURIComponent(id || '')}/${prevChapter}`);
     }
   }, [extensionId, id, chapterNumber, navigate, isNovelBook]);
 
   const currentChapterNum = parseInt(chapterNumber || '0');
   const minChapterNum = isNovelBook ? 0 : 1;
+
+  useEffect(() => {
+    setAutoNextCountdown(null);
+    if (!comicDisplaySettings.autoNextChapter || isPagedMode || isAnimeBook) return;
+    const scroller = readerScroller();
+    const onScroll = () => {
+      const remaining = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+      if (scroller.scrollHeight > scroller.clientHeight && remaining <= 8) {
+        setAutoNextCountdown((prev) => (prev === null ? 3 : prev));
+      } else {
+        setAutoNextCountdown(null);
+      }
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [comicDisplaySettings.autoNextChapter, isPagedMode, isAnimeBook, chapterNumber]);
+
+  useEffect(() => {
+    if (autoNextCountdown === null) return;
+    if (autoNextCountdown <= 0) {
+      setAutoNextCountdown(null);
+      handleNextChapter();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoNextCountdown((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [autoNextCountdown, handleNextChapter]);
 
   const isLoading =
     (isNovelBook ? novelLoading : imagesLoading) || comicLoading || progressLoading;
@@ -272,16 +368,17 @@ export function Chapter() {
   }
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100%',
-        minHeight: '100vh',
-        bgcolor: 'transparent',
-      }}
-    >
-      <CssBaseline />
+      <Box
+        data-ui="page.reader"
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          width: '100%',
+          minHeight: '100vh',
+          bgcolor: 'transparent',
+        }}
+      >
+        <CssBaseline />
 
       {!isAnimeBook && (
         <ChapterControls
@@ -320,18 +417,20 @@ export function Chapter() {
           onNovelSettingsChange={setNovelSettings}
           comicDisplaySettings={comicDisplaySettings}
           onComicDisplaySettingsChange={setComicDisplaySettings}
+          translateActive={translateActive}
+          onTranslateToggle={() => setTranslateActive((v) => !v)}
           ttsEnabled={ttsEnabled}
           onTtsToggle={setTtsEnabled}
           autoScroll={ttsAutoScroll}
           onAutoScrollToggle={setTtsAutoScroll}
           autoScrollPlaying={autoScrollPlaying}
           onAutoScrollPlayToggle={setAutoScrollPlaying}
-          ttsSpeaking={false}
-          ttsPaused={false}
-          onTtsSpeak={() => {}}
-          onTtsStop={() => {}}
-          onTtsPause={() => {}}
-          onTtsResume={() => {}}
+          ttsSpeaking={novelTts.state.speaking && !novelTts.state.paused}
+          ttsPaused={novelTts.state.paused}
+          onTtsSpeak={() => void novelTts.startReading(novelTts.state.currentParagraph)}
+          onTtsStop={novelTts.stopReading}
+          onTtsPause={novelTts.pauseReading}
+          onTtsResume={novelTts.resumeReading}
         />
       )}
 
@@ -363,7 +462,7 @@ export function Chapter() {
             readingMode={readingMode}
             novelChapter={novelChapter}
             novelParagraphs={novelParagraphs}
-            novelSettings={novelSettings}
+            novelSettings={effectiveNovelSettings}
             font={font}
             images={images}
             currentPage={currentPage}
@@ -386,7 +485,7 @@ export function Chapter() {
             id={id || ''}
             onPrevPage={handlePrevPage}
             onNextPage={handleNextPage}
-            comicTranslate={comicDisplaySettings}
+            comicTranslate={effectiveComicSettings}
           />
         </Box>
       </Box>
@@ -397,7 +496,7 @@ export function Chapter() {
         </Box>
       )}
 
-      {!isAnimeBook && (
+      {!isAnimeBook && !comicDisplaySettings.autoNextChapter && (
         <ChapterNavigationBar
           isAnimeBook={isAnimeBook}
           currentChapterNum={currentChapterNum}
@@ -405,6 +504,34 @@ export function Chapter() {
           handlePrevChapter={handlePrevChapter}
           handleNextChapter={handleNextChapter}
         />
+      )}
+
+      {autoNextCountdown !== null && (
+        <Box
+          sx={{
+            position: 'fixed',
+            bottom: 24,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1300,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            px: 2,
+            py: 1,
+            borderRadius: 2,
+            bgcolor: 'rgba(0,0,0,0.8)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(255,255,255,0.1)',
+          }}
+        >
+          <span style={{ color: '#fff', fontSize: 14 }}>
+            {isAnimeBook ? 'Next episode' : 'Next chapter'} in {autoNextCountdown}s
+          </span>
+          <Button size="small" onClick={() => setAutoNextCountdown(null)} sx={{ color: '#fff', minWidth: 0 }}>
+            Cancel
+          </Button>
+        </Box>
       )}
     </Box>
   );

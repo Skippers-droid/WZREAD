@@ -1,8 +1,19 @@
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::webview_bridge::get_webview_bridge;
+
+const RPC_CACHE_TTL: Duration = Duration::from_secs(120);
+const RPC_CACHE_MAX_ENTRIES: usize = 300;
+
+fn rpc_cache() -> &'static Mutex<HashMap<String, (Instant, Value)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 pub struct ExtensionBus {
     js_dir: PathBuf,
@@ -10,6 +21,12 @@ pub struct ExtensionBus {
 }
 
 impl ExtensionBus {
+    pub fn invalidate_cache() {
+        if let Ok(mut guard) = rpc_cache().lock() {
+            guard.clear();
+        }
+    }
+
     pub fn new(js_dir: PathBuf, timeout_seconds: u64) -> Self {
         Self {
             js_dir,
@@ -27,6 +44,21 @@ impl ExtensionBus {
         method: &str,
         params: Vec<Value>,
     ) -> Result<Value> {
+        let cache_key = format!(
+            "{}::{}::{}",
+            extension_id,
+            method,
+            serde_json::to_string(&params).unwrap_or_default()
+        );
+
+        if let Ok(guard) = rpc_cache().lock() {
+            if let Some((at, value)) = guard.get(&cache_key) {
+                if at.elapsed() < RPC_CACHE_TTL {
+                    return Ok(value.clone());
+                }
+            }
+        }
+
         let bridge = get_webview_bridge()
             .ok_or_else(|| anyhow::anyhow!("Extension bridge not initialized"))?;
 
@@ -72,8 +104,23 @@ impl ExtensionBus {
             )
         })?;
 
-        bridge
+        let result = bridge
             .execute(extension_id, method, params, script, self.timeout_seconds)
-            .await
+            .await;
+
+        if let Ok(value) = &result {
+            let is_error = value.get("error").is_some()
+                || value.get("success").and_then(|v| v.as_bool()) == Some(false);
+            if !is_error {
+                if let Ok(mut guard) = rpc_cache().lock() {
+                    if guard.len() >= RPC_CACHE_MAX_ENTRIES {
+                        guard.retain(|_, (at, _)| at.elapsed() < RPC_CACHE_TTL);
+                    }
+                    guard.insert(cache_key, (Instant::now(), value.clone()));
+                }
+            }
+        }
+
+        result
     }
 }

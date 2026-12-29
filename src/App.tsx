@@ -1,16 +1,30 @@
 import { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { HashRouter, Routes, Route } from 'react-router-dom';
-import { ThemeProvider } from '@mui/material/styles';
+import { HashRouter, Routes, Route, useParams, useLocation } from 'react-router-dom';
+import { ThemeProvider, useTheme } from '@mui/material/styles';
+import { getStoredAccount } from './api/account';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Home, Browse } from './pages';
+import { Home, Browse, Library } from './pages';
 import { Sidebar, createCustomTheme, useThemes, DownloadQueueProvider } from './components';
-import { Box, CircularProgress } from '@mui/material';
+import { Box, CircularProgress, Typography } from '@mui/material';
 import i18n from './i18n';
 import { I18nextProvider } from 'react-i18next';
 import { useAppSettings } from './context';
 import { invoke } from '@tauri-apps/api/core';
 import { initializeExtensionHost, shutdownExtensionHost } from './extension-host';
 import { fetchSetting } from './components/service/hooks/settings/useSettings';
+import type { Theme } from './components/types/api';
+import {
+  applyThemePackStyle,
+  clearThemePackStyle,
+  fetchPackCss,
+  isSafeMode,
+  sanitizePackCss,
+  sanitizeThemeJsonValue,
+  themeLevel,
+  themePackBase,
+} from './components/theme/pack';
+import { ThemePackProvider, useThemePack } from './components/theme/ThemePack';
+import { ThemeSlot } from './components/ui/theme/ThemeSlot';
 
 const Details = lazy(() => import('./pages/details').then((mod) => ({ default: mod.Details })));
 const Chapter = lazy(() => import('./pages/chapter').then((mod) => ({ default: mod.Chapter })));
@@ -18,10 +32,68 @@ const Settings = lazy(() => import('./pages/settings').then((mod) => ({ default:
 const ExtensionPage = lazy(() => import('./pages/extension').then((mod) => ({ default: mod.ExtensionPage })));
 const History = lazy(() => import('./pages/history').then((mod) => ({ default: mod.History })));
 
+function ThemeTabPage() {
+  const { index } = useParams();
+  const { packTheme } = useThemePack();
+  const tabFrames = (packTheme?.frames ?? []).filter((frame) => frame.slot === 'tab');
+  const frame = tabFrames[Number(index) || 0];
+  if (!frame) {
+    return (
+      <Box data-ui="page.theme-tab" sx={{ p: 3 }}>
+        <Typography variant="body1" color="text.secondary">
+          Theme tab unavailable.
+        </Typography>
+      </Box>
+    );
+  }
+  return (
+    <Box data-ui="page.theme-tab" sx={{ height: '100%', width: '100%' }}>
+      <ThemeSlot name="tab" fullPage entry={frame.entry} />
+    </Box>
+  );
+}
+
+function ShellRoutes() {
+  const theme = useTheme();
+  const location = useLocation();
+  const account = getStoredAccount();
+  const showSidebar = Boolean(account) && location.pathname !== '/';
+  return (
+    <Box data-ui="app.shell" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+      <ThemeSlot name="app.background" />
+      <Box data-ui="app.frame" sx={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', zIndex: 1, background: theme.palette.background.default }}>
+        {showSidebar && <Sidebar />}
+        <Box component="main" data-ui="app.main" sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
+          <Suspense fallback={
+            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+              <CircularProgress sx={{ color: theme.palette.primary.main }} />
+            </Box>
+          }>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/library" element={<Library />} />
+              <Route path="/browse" element={<Browse />} />
+              <Route path="/extension/:extensionId" element={<ExtensionPage />} />
+              <Route path="/details/:extensionId/:id" element={<Details />} />
+              <Route path="/chapter/:extensionId/:id/:chapterNumber" element={<Chapter />} />
+              <Route path="/history" element={<History />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/theme-tab/:index" element={<ThemeTabPage />} />
+            </Routes>
+          </Suspense>
+        </Box>
+      </Box>
+      <ThemeSlot name="app.overlay" />
+    </Box>
+  );
+}
+
 function App() {
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>('dark');
   const [customColors, setCustomColors] = useState<any>(null);
   const [themeOverrides, setThemeOverrides] = useState<any>(null);
+  const [packTheme, setPackTheme] = useState<Theme | null>(null);
+  const [safeMode, setSafeMode] = useState(false);
   const { font, language, activeThemeFolder, customThemeDir } = useAppSettings();
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [appInitialized, setAppInitialized] = useState<boolean | null>(null);
@@ -76,19 +148,68 @@ function App() {
         savedMode = null;
       }
 
-      let customTheme = null;
+      let customTheme: Theme | null = null;
       if (activeThemeFolder) {
-        customTheme = await getTheme(activeThemeFolder);
+        customTheme = (await getTheme(activeThemeFolder)) || null;
       }
+
+      const safe = await isSafeMode();
+      setSafeMode(safe);
+
+      let components = customTheme?.components;
+      let typography = customTheme?.typography;
+      let shadows = customTheme?.shadows;
+      let packCss: string | null = null;
+
+      if (
+        customTheme &&
+        customTheme.custom &&
+        !safe &&
+        themeLevel(customTheme) !== 'basic' &&
+        customThemeDir
+      ) {
+        const packBase = themePackBase(customTheme);
+        try {
+          await invoke('activate_theme_pack', {
+            dir: customThemeDir,
+            folder: customTheme.folder,
+          });
+        } catch (err) {
+          console.warn('Failed to activate theme pack:', err);
+        }
+        if (customTheme.components) {
+          components = sanitizeThemeJsonValue(customTheme.components, packBase);
+        }
+        if (customTheme.typography) {
+          typography = sanitizeThemeJsonValue(customTheme.typography, packBase);
+        }
+        if (customTheme.shadows) {
+          shadows = sanitizeThemeJsonValue(customTheme.shadows, packBase);
+        }
+        const rawCss = await fetchPackCss(customTheme);
+        if (rawCss) {
+          const { css, rejected } = sanitizePackCss(rawCss, packBase);
+          if (rejected > 0) {
+            console.warn(`Theme pack CSS: ${rejected} unsafe entries removed`);
+          }
+          packCss = css;
+        }
+        setPackTheme(customTheme);
+      } else {
+        invoke('deactivate_theme_pack').catch(() => {});
+        setPackTheme(null);
+      }
+
+      applyThemePackStyle(packCss);
 
       setThemeMode(savedMode ?? getSystemThemeMode());
       setCustomColors(customTheme?.colors || null);
       setThemeOverrides(
         customTheme
           ? {
-              components: customTheme.components,
-              typography: customTheme.typography,
-              shadows: customTheme.shadows,
+              components,
+              typography,
+              shadows,
             }
           : null,
       );
@@ -98,6 +219,8 @@ function App() {
       setThemeMode(getSystemThemeMode());
       setCustomColors(null);
       setThemeOverrides(null);
+      setPackTheme(null);
+      clearThemePackStyle();
       setThemeLoaded(true);
     }
   }, [activeThemeFolder, customThemeDir, getTheme]);
@@ -136,28 +259,9 @@ function App() {
         <CssBaseline />
         <DownloadQueueProvider>
         <HashRouter>
-          <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
-          <Box sx={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', background: theme.palette.background.default }}>
-            <Sidebar />
-            <Box component="main" sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
-              <Suspense fallback={
-                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
-                  <CircularProgress sx={{ color: theme.palette.primary.main }} />
-                </Box>
-              }>
-                <Routes>
-                  <Route path="/" element={<Home />} />
-                  <Route path="/browse" element={<Browse />} />
-                  <Route path="/extension/:extensionId" element={<ExtensionPage />} />
-                  <Route path="/details/:extensionId/:id" element={<Details />} />
-                  <Route path="/chapter/:extensionId/:id/:chapterNumber" element={<Chapter />} />
-                  <Route path="/history" element={<History />} />
-                  <Route path="/settings" element={<Settings />} />
-                </Routes>
-              </Suspense>
-            </Box>
-          </Box>
-          </Box>
+          <ThemePackProvider packTheme={packTheme} safeMode={safeMode}>
+            <ShellRoutes />
+          </ThemePackProvider>
         </HashRouter>
         </DownloadQueueProvider>
       </ThemeProvider>

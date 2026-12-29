@@ -7,11 +7,13 @@ export interface NovelTranslateApi {
   key: string;
   model: string;
   from: string;
+  to?: string;
 }
 
 export interface NovelTranslateSettings {
   enabled: boolean;
   api: NovelTranslateApi | null;
+  depth?: number;
 }
 
 const results = new Map<string, string>();
@@ -23,6 +25,12 @@ const listeners = new Set<() => void>();
 let settings: NovelTranslateSettings | null = null;
 let chapterKey = '';
 let pumping = false;
+let anchor = 0;
+
+function translateWindowSize(): number {
+  const depth = settings?.depth ?? 3;
+  return depth > 0 ? depth : 1;
+}
 
 function pageId(index: number): string {
   return `${chapterKey}#${index}`;
@@ -46,12 +54,15 @@ function apiUrlFor(raw: string): string {
 }
 
 async function translateParagraph(text: string, api: NovelTranslateApi): Promise<string> {
+  if (!api.url?.trim()) throw new Error('No translation API configured');
+  if (!api.model?.trim()) throw new Error('No translation model configured');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (api.key) headers.Authorization = `Bearer ${api.key}`;
   const from = api.from?.trim();
+  const to = api.to?.trim() || 'English';
   const instruction = from
-    ? `Translate the following paragraph from ${from} to English. Reply ONLY with the translated paragraph.`
-    : 'Translate the following paragraph to English. Reply ONLY with the translated paragraph.';
+    ? `Translate the following paragraph from ${from} to ${to}. Reply ONLY with the translated paragraph.`
+    : `Translate the following paragraph to ${to}. Reply ONLY with the translated paragraph.`;
   const response = await fetch(apiUrlFor(api.url), {
     method: 'POST',
     headers,
@@ -99,8 +110,10 @@ async function pump(): Promise<void> {
 }
 
 function enqueue(): void {
-  if (!settings?.enabled || !settings.api?.url) return;
+  if (!settings?.enabled || !settings.api?.url?.trim() || !settings.api.model?.trim()) return;
+  const limit = anchor + translateWindowSize();
   for (const index of pages.keys()) {
+    if (index < anchor || index >= limit) continue;
     const id = pageId(index);
     if (status.get(id) === 'done' || status.get(id) === 'working') continue;
     if (queue.includes(index)) continue;
@@ -123,6 +136,19 @@ export const novelTranslateEngine = {
       status.clear();
       notify();
     }
+    const limit = anchor + translateWindowSize();
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i] < anchor || queue[i] >= limit) queue.splice(i, 1);
+    }
+    enqueue();
+  },
+  setAnchor(index: number): void {
+    if (anchor === index) return;
+    anchor = index;
+    const limit = anchor + translateWindowSize();
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i] < anchor || queue[i] >= limit) queue.splice(i, 1);
+    }
     enqueue();
   },
   setChapter(key: string): void {
@@ -131,6 +157,7 @@ export const novelTranslateEngine = {
       return;
     }
     chapterKey = key;
+    anchor = 0;
     queue.length = 0;
     results.clear();
     status.clear();

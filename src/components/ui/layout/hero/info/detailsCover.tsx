@@ -23,6 +23,7 @@ export interface DetailsCoverProps {
   tagMenuAnchor: null | HTMLElement;
   setTagMenuAnchor: (val: null | HTMLElement) => void;
   handleTagSelect: (tag: any) => void;
+  onOpenPreview?: () => void;
 }
 
 export function DetailsCover({
@@ -40,6 +41,7 @@ export function DetailsCover({
   tagMenuAnchor,
   setTagMenuAnchor,
   handleTagSelect,
+  onOpenPreview,
 }: DetailsCoverProps) {
   const hasChapters = chapters && chapters.length > 0;
 
@@ -51,6 +53,7 @@ export function DetailsCover({
           src={cover}
           referrerPolicy="no-referrer"
           alt={title}
+          onClick={() => onOpenPreview?.()}
           sx={{
             width: '100%',
             height: 'auto',
@@ -58,6 +61,7 @@ export function DetailsCover({
             objectFit: 'cover',
             display: 'block',
             mb: 2,
+            cursor: 'pointer',
           }}
         />
       ) : (

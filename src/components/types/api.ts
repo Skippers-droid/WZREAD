@@ -300,6 +300,13 @@ export interface TypographyStyle {
   text_transform?: string
 }
 
+export type ThemeLevel = 'basic' | 'custom' | 'high';
+
+export interface ThemeFrame {
+  slot: string;
+  entry: string;
+}
+
 export interface Theme {
   name: string
   folder: string
@@ -310,6 +317,11 @@ export interface Theme {
   typography?: ThemeTypography
   components?: ThemeComponentOverrides
   custom?: boolean
+  level?: ThemeLevel
+  apiVersion?: number
+  style?: string
+  permissions?: string[]
+  frames?: ThemeFrame[]
 }
 
 export interface ThemeShadows {
@@ -346,18 +358,6 @@ export interface TypographyStyle {
   font_family?: string
   letter_spacing?: number
   text_transform?: string
-}
-
-export interface Theme {
-  name: string
-  folder: string
-  dark_mode: boolean
-  description?: string
-  colors?: ThemeColors
-  shadows?: ThemeShadows
-  typography?: ThemeTypography
-  components?: ThemeComponentOverrides
-  custom?: boolean
 }
 
 export interface ReadingProgress {

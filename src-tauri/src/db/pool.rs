@@ -4,10 +4,62 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use super::migrations::run_migrations;
 
-pub type DbPool = Pool<SqliteConnectionManager>;
+type RawPool = Pool<SqliteConnectionManager>;
+
+#[derive(Clone)]
+pub struct DbPool {
+    current: Arc<RwLock<Arc<RawPool>>>,
+}
+
+impl DbPool {
+    fn from_raw(pool: RawPool) -> Self {
+        Self {
+            current: Arc::new(RwLock::new(Arc::new(pool))),
+        }
+    }
+
+    pub fn get(&self) -> std::result::Result<PooledConnection<SqliteConnectionManager>, r2d2::Error> {
+        let pool = match self.current.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        pool.get()
+    }
+
+    pub fn replace_from(&self, other: &DbPool) {
+        let next = match other.current.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        match self.current.write() {
+            Ok(mut guard) => *guard = next,
+            Err(poisoned) => *poisoned.into_inner() = next,
+        }
+    }
+}
+
+static ACTIVE: OnceLock<DbPool> = OnceLock::new();
+
+pub fn set_active_pool(pool: DbPool) {
+    let _ = ACTIVE.set(pool);
+}
+
+pub fn active_pool() -> Option<&'static DbPool> {
+    ACTIVE.get()
+}
+
+pub fn switch_account_pool(account_id: i64) -> Result<()> {
+    let next = init_account_pool(account_id)?;
+    let active = ACTIVE
+        .get()
+        .context("Database not initialized")?;
+    active.replace_from(&next);
+    Ok(())
+}
 
 pub struct DbConn(pub PooledConnection<SqliteConnectionManager>);
 
@@ -45,7 +97,7 @@ pub fn is_readonly_error(e: &anyhow::Error) -> bool {
     })
 }
 
-fn try_init_pool(db_path: &Path) -> Result<DbPool> {
+fn try_init_pool(db_path: &Path) -> Result<RawPool> {
     let manager = SqliteConnectionManager::file(db_path);
     let pool = Pool::builder()
         .max_size(if cfg!(target_os = "android") { 4 } else { 24 })
@@ -64,7 +116,6 @@ fn try_init_pool(db_path: &Path) -> Result<DbPool> {
         )
     })?;
 
-    // Set SQLite PRAGMAs for memory efficiency and durability
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "cache_size", -1000)?;
     conn.pragma_update(None, "temp_store", "FILE")?;
@@ -99,6 +150,26 @@ fn try_init_pool(db_path: &Path) -> Result<DbPool> {
     Ok(pool)
 }
 
+pub fn account_db_path(account_id: i64) -> Result<PathBuf> {
+    let base = crate::paths::app_data_dir().context(
+        "Could not determine a local data directory for WZREAD \
+         (LOCALAPPDATA / HOME is not set).",
+    )?;
+    let dir = base.join("accounts").join(account_id.to_string());
+    fs::create_dir_all(&dir).with_context(|| {
+        format!(
+            "Failed to create account data directory '{}'",
+            dir.display()
+        )
+    })?;
+    Ok(dir.join("data.db"))
+}
+
+pub fn init_account_pool(account_id: i64) -> Result<DbPool> {
+    let db_path = account_db_path(account_id)?;
+    try_init_pool(&db_path).map(DbPool::from_raw)
+}
+
 pub fn init_pool() -> Result<DbPool> {
     let primary_path = get_db_path()?;
 
@@ -115,7 +186,7 @@ pub fn init_pool() -> Result<DbPool> {
     }
 
     match try_init_pool(&primary_path) {
-        Ok(pool) => return Ok(pool),
+        Ok(pool) => return Ok(DbPool::from_raw(pool)),
         Err(e) if is_readonly_error(&e) => {
             tracing::warn!(
                 "Primary database path '{}' is not writable, trying fallbacks: {:#}",
@@ -157,7 +228,7 @@ pub fn init_pool() -> Result<DbPool> {
         match try_init_pool(&db_path) {
             Ok(pool) => {
                 tracing::info!("Using fallback database directory: '{}'", dir.display());
-                return Ok(pool);
+                return Ok(DbPool::from_raw(pool));
             }
             Err(e) => {
                 last_error = Some(e);

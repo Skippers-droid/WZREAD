@@ -88,12 +88,19 @@ export function History() {
         setError(null);
         
         const allHistory = await getReadingHistory();
-        
-        const formattedHistory: HistoryItem[] = allHistory.map((item: any) => {
-          const comic = comics?.find((c: any) =>
-            String(c.extension_id ?? '').toLowerCase() === String(item.extension_id ?? '').toLowerCase() &&
-            [c.ext_id, c.slug, c.id != null ? String(c.id) : undefined].some((v: any) => v != null && String(v).toLowerCase() === String(item.ext_id ?? '').toLowerCase())
-          );
+
+                const comicIndex = new Map<string, any>();
+                for (const c of comics ?? []) {
+                  const extId = String(c.extension_id ?? '').toLowerCase();
+                  for (const v of [c.ext_id, c.slug, c.id != null ? String(c.id) : undefined]) {
+                    if (v != null) comicIndex.set(`${extId}::${String(v).toLowerCase()}`, c);
+                  }
+                }
+
+                const formattedHistory: HistoryItem[] = allHistory.map((item: any) => {
+                  const comic = comicIndex.get(
+                    `${String(item.extension_id ?? '').toLowerCase()}::${String(item.ext_id ?? '').toLowerCase()}`,
+                  );
           
           let lastRead = null;
           if (item.last_read) {
@@ -142,11 +149,7 @@ export function History() {
   }, [comics, comicsLoading]);
 
   const handleContinueReading = (item: HistoryItem) => {
-    navigate(`/chapter/${item.extension_id}/${item.id}/${item.chapter_number}`);
-  };
-
-  const handleGoToDetails = (item: HistoryItem) => {
-    navigate(`/details/${item.extension_id}/${item.id}`);
+    navigate(`/chapter/${encodeURIComponent(item.extension_id)}/${encodeURIComponent(item.id)}/${encodeURIComponent(String(item.chapter_number))}`);
   };
 
   const handleDeleteHistory = async (item: HistoryItem) => {
@@ -357,7 +360,7 @@ export function History() {
                       }
                     >
                       <ListItemButton
-                        onClick={() => handleGoToDetails(item)}
+                        onClick={() => handleContinueReading(item)}
                         sx={{
                           py: 1.5,
                           px: 2,

@@ -13,17 +13,10 @@ export interface TranslateBubble {
 
 export type PageTranslateStatus = 'idle' | 'working' | 'done' | 'error';
 
-type OrtSession = {
-  inputNames?: string[];
-  run: (feeds: Record<string, unknown>) => Promise<Record<string, { dims: number[]; data: Float32Array | BigInt64Array }>>;
-};
-
 interface PageEntry {
   getEl: () => HTMLImageElement | null;
 }
 
-const ortLoad: { current: Promise<any> | null } = { current: null };
-const sessions = new Map<string, Promise<OrtSession>>();
 const pages = new Map<number, PageEntry>();
 const results = new Map<string, TranslateBubble[]>();
 const status = new Map<string, PageTranslateStatus>();
@@ -34,6 +27,11 @@ let chapterKey = 'default';
 let anchor = -1;
 let queue: number[] = [];
 let pumping = false;
+
+function translationSignature(cfg: ComicDisplaySettings | null): string {
+  if (!cfg) return '';
+  return [cfg.translateFrom ?? '', cfg.translateApiUrl ?? '', cfg.translateApiKey ?? '', cfg.translateModel ?? ''].join('\u0000');
+}
 
 function pageId(index: number): string {
   return `${chapterKey}#${index}`;
@@ -56,46 +54,6 @@ export function getPageBubbles(index: number): TranslateBubble[] {
   return results.get(pageId(index)) ?? [];
 }
 
-const BUBBLE_CONF = 0.45;
-const BUBBLE_CLASS = 0;
-
-function bundledDetectorUrl(): string {
-  return `${import.meta.env.BASE_URL || '/'}models/comic-bubble-detector.onnx`;
-}
-
-function ort(): Promise<any> {
-  if (!ortLoad.current) {
-    ortLoad.current = import('onnxruntime-web/webgpu')
-      .catch(async () => {
-        const version = '1.20.1';
-        const mod: any = await import(/* @vite-ignore */ `https://esm.sh/onnxruntime-web@${version}/dist/ort.webgpu.min.mjs`);
-        const lib = mod.ort ?? mod;
-        lib.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/`;
-        return lib;
-      })
-      .then((lib: any) => {
-        lib.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
-        lib.env.wasm.simd = true;
-        return lib;
-      });
-  }
-  return ortLoad.current;
-}
-
-async function detectorSession(url: string): Promise<OrtSession> {
-  let existing = sessions.get(url);
-  if (!existing) {
-    existing = ort()
-      .then((lib) => lib.InferenceSession.create(url, { executionProviders: ['webgpu', 'wasm'] }))
-      .catch((err) => {
-        sessions.delete(url);
-        throw err;
-      });
-    sessions.set(url, existing);
-  }
-  return existing;
-}
-
 function imageToCanvas(el: HTMLImageElement, maxDim: number): HTMLCanvasElement {
   const ratio = Math.min(1, maxDim / Math.max(el.naturalWidth, el.naturalHeight));
   const canvas = document.createElement('canvas');
@@ -110,27 +68,6 @@ function pageDataUrl(el: HTMLImageElement): string {
   return imageToCanvas(el, 1400).toDataURL('image/jpeg', 0.85);
 }
 
-function cropDataUrl(el: HTMLImageElement, box: TranslateBubble): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(16, Math.round(box.w * el.naturalWidth));
-  canvas.height = Math.max(16, Math.round(box.h * el.naturalHeight));
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.drawImage(
-      el,
-      box.x * el.naturalWidth,
-      box.y * el.naturalHeight,
-      canvas.width,
-      canvas.height,
-      0,
-      0,
-      canvas.width,
-      canvas.height,
-    );
-  }
-  return canvas.toDataURL('image/jpeg', 0.9);
-}
-
 function apiUrlFor(raw: string): string {
   const base = raw.trim().replace(/\/+$/, '');
   if (/\/chat\/completions$/.test(base)) return base;
@@ -138,6 +75,8 @@ function apiUrlFor(raw: string): string {
 }
 
 async function chatCompletion(cfg: ComicDisplaySettings, content: unknown[]): Promise<string> {
+  if (!cfg.translateApiUrl?.trim()) throw new Error('No translation API configured');
+  if (!cfg.translateModel?.trim()) throw new Error('No translation model configured');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.translateApiKey) headers.Authorization = `Bearer ${cfg.translateApiKey}`;
   const response = await fetch(apiUrlFor(cfg.translateApiUrl), {
@@ -217,95 +156,6 @@ function normalizedBoxes(raw: any, el: HTMLImageElement): TranslateBubble[] {
   return bubbles;
 }
 
-function iou(a: TranslateBubble, b: TranslateBubble): number {
-  const x1 = Math.max(a.x, b.x);
-  const y1 = Math.max(a.y, b.y);
-  const x2 = Math.min(a.x + a.w, b.x + b.w);
-  const y2 = Math.min(a.y + a.h, b.y + b.h);
-  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
-  return inter / (a.w * a.h + b.w * b.h - inter);
-}
-
-function clampBubble(x: number, y: number, w: number, h: number): TranslateBubble {
-  const cx = Math.max(0, Math.min(1, x));
-  const cy = Math.max(0, Math.min(1, y));
-  return {
-    x: cx,
-    y: cy,
-    w: Math.max(0.004, Math.min(1 - cx, w)),
-    h: Math.max(0.004, Math.min(1 - cy, h)),
-    original: '',
-    translated: '',
-  };
-}
-
-async function detectOnnx(el: HTMLImageElement): Promise<TranslateBubble[]> {
-  const lib = await ort();
-  const session = await detectorSession(bundledDetectorUrl());
-  const size = 640;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas unavailable');
-  ctx.drawImage(el, 0, 0, size, size);
-  const rgba = ctx.getImageData(0, 0, size, size).data;
-  const tensor = new Float32Array(3 * size * size);
-  for (let i = 0; i < size * size; i += 1) {
-    tensor[i] = rgba[i * 4] / 255;
-    tensor[size * size + i] = rgba[i * 4 + 1] / 255;
-    tensor[2 * size * size + i] = rgba[i * 4 + 2] / 255;
-  }
-  const imageInput = new lib.Tensor('float32', tensor, [1, 3, size, size]);
-  const sizeInput = new lib.Tensor('int64', BigInt64Array.from([BigInt(el.naturalWidth), BigInt(el.naturalHeight)]), [1, 2]);
-  const feeds: Record<string, unknown> = { images: imageInput, orig_target_sizes: sizeInput };
-  if (session.inputNames && !session.inputNames.includes('images')) {
-    feeds[session.inputNames[0]] = imageInput;
-    delete feeds.images;
-  }
-  const output = await session.run(feeds);
-  const first = Object.values(output)[0] as { dims: number[]; data: BigInt64Array } | undefined;
-  const second = Object.values(output)[1] as { dims: number[]; data: Float32Array } | undefined;
-  const third = Object.values(output)[2] as { dims: number[]; data: Float32Array } | undefined;
-  if (!first || !second || !third) throw new Error('Detector returned no output');
-  const labels = first.data;
-  const rawBoxes = second.data;
-  const scores = third.data;
-  const count = second.dims[second.dims.length - 2];
-  const candidates: Array<{ bubble: TranslateBubble; conf: number }> = [];
-  for (let i = 0; i < count; i += 1) {
-    if (Number(labels[i]) !== BUBBLE_CLASS) continue;
-    const conf = scores[i];
-    if (conf < BUBBLE_CONF) continue;
-    const cx = rawBoxes[i * 4] / el.naturalWidth;
-    const cy = rawBoxes[i * 4 + 1] / el.naturalHeight;
-    const bw = rawBoxes[i * 4 + 2] / el.naturalWidth;
-    const bh = rawBoxes[i * 4 + 3] / el.naturalHeight;
-    candidates.push({ bubble: clampBubble(cx - bw / 2, cy - bh / 2, bw, bh), conf });
-  }
-  candidates.sort((a, b) => b.conf - a.conf);
-  const bubbles: TranslateBubble[] = [];
-  for (const { bubble } of candidates) {
-    if (bubbles.some((kept) => iou(kept, bubble) > 0.55)) continue;
-    bubbles.push(bubble);
-    if (bubbles.length >= 30) break;
-  }
-  bubbles.sort((a, b) => a.y - b.y || a.x - b.x);
-  const crops = bubbles.map((box) => cropDataUrl(el, box));
-  const cfg = cfgOf();
-  const text = await chatCompletion(cfg, [
-    {
-      type: 'text',
-      text: `${sourceLanguagePhrase(cfg)} in each of the ${crops.length} comic speech bubble images. Reply ONLY with a minified JSON array of exactly ${crops.length} strings in the same order as the images. Use an empty string if a bubble has no text.`,
-    },
-    ...crops.map((crop) => ({ type: 'image_url', image_url: { url: crop } })),
-  ]);
-  const parsed = parseJsonPayload(text);
-  const translations = Array.isArray(parsed) ? parsed.map((v: any) => String(v ?? '')) : null;
-  if (!translations || translations.length < bubbles.length) throw new Error('Translation array mismatch');
-  return bubbles.map((bubble, i) => ({ ...bubble, translated: translations[i].trim() }));
-}
-
 function cfgOf(): ComicDisplaySettings {
   return (
     settings ?? {
@@ -314,11 +164,13 @@ function cfgOf(): ComicDisplaySettings {
       oneScreenScroll: false,
       autoScroll: false,
       autoScrollSpeed: 60,
+      autoNextChapter: false,
       translateEnabled: false,
       translateApiUrl: '',
       translateApiKey: '',
       translateModel: '',
       translateFrom: '',
+      translateTo: 'English',
       translateDepth: 2,
     }
   );
@@ -326,7 +178,8 @@ function cfgOf(): ComicDisplaySettings {
 
 function sourceLanguagePhrase(cfg: ComicDisplaySettings): string {
   const from = cfg.translateFrom?.trim();
-  return from ? `Translate the text from ${from} to English` : 'Translate the text to English';
+  const to = cfg.translateTo?.trim() || 'English';
+  return from ? `Translate the text from ${from} to ${to}` : `Translate the text to ${to}`;
 }
 
 async function translatePage(index: number): Promise<void> {
@@ -335,13 +188,7 @@ async function translatePage(index: number): Promise<void> {
   const cfg = cfgOf();
   if (!el || !el.complete || !el.naturalWidth) throw new Error('Image not ready');
   if (!cfg.translateApiUrl) throw new Error('No translation API configured');
-  if (cfg.translateEnabled) {
-    try {
-      const bubbles = await detectOnnx(el);
-      results.set(pageId(index), bubbles);
-      return;
-    } catch {}
-  }
+  if (!cfg.translateModel?.trim()) throw new Error('No translation model configured');
   const text = await chatCompletion(cfg, [
     {
       type: 'text',
@@ -377,7 +224,7 @@ async function pump(): Promise<void> {
 
 function scheduleWindow(): void {
   const cfg = cfgOf();
-  if (!cfg?.translateEnabled || !cfg.translateApiUrl || anchor < 0) return;
+  if (!cfg?.translateEnabled || !cfg.translateApiUrl?.trim() || !cfg.translateModel?.trim() || anchor < 0) return;
   const depth = Math.max(0, Math.min(20, Math.round(cfg.translateDepth ?? 2)));
   for (let i = anchor; i <= anchor + depth; i += 1) {
     if (!pages.has(i) || queue.includes(i)) continue;
@@ -389,8 +236,20 @@ function scheduleWindow(): void {
 
 export const comicTranslateEngine = {
   setSettings(next: ComicDisplaySettings | null): void {
+    const previous = translationSignature(settings);
     settings = next;
+    const changed = previous !== translationSignature(next);
     if (!next?.translateEnabled) queue = [];
+    if (changed) {
+      queue = [];
+      for (const id of [...results.keys()]) {
+        if (id.startsWith(`${chapterKey}#`)) {
+          results.delete(id);
+          status.delete(id);
+        }
+      }
+      notify();
+    }
     scheduleWindow();
   },
   setChapter(key: string): void {

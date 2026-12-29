@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { socket } from '~/api/socket';
 
@@ -50,25 +49,17 @@ function ensureSubscribed(): Promise<any> {
   return subscribePromise;
 }
 
-interface JsonRpcNotification {
-  jsonrpc: string;
-  method: AppEventType;
-  params: any;
-}
-
 export function subscribeAppEvents(
   handler: (type: AppEventType, payload: any) => void,
 ): () => void {
   void ensureSubscribed().catch(() => {});
-  const unlisten = listen<JsonRpcNotification>('app:event', (event) => {
-    const message = event.payload;
+  return socket.onPush((frame) => {
+    if (frame.type !== 'app:event') return;
+    const message = frame.payload;
     if (message?.method) {
       handler(message.method, message.params);
     }
   });
-  return () => {
-    unlisten.then((fn) => fn());
-  };
 }
 
 export function subscribeSaveComicEvent(callback: (payload: any) => void): () => void {

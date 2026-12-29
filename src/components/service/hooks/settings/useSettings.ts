@@ -19,11 +19,30 @@ export function fetchSettings(): Promise<UserSettings> {
   );
 }
 
+let inflightAllSettings: Promise<UserSettings> | null = null;
+let cachedAllSettings: { data: UserSettings; expires: number } | null = null;
+const ALL_SETTINGS_TTL_MS = 2000;
+
 export function fetchAllSettings(): Promise<UserSettings> {
-  return fetchSettings();
+  if (cachedAllSettings && cachedAllSettings.expires > Date.now()) {
+    return Promise.resolve(cachedAllSettings.data);
+  }
+  if (!inflightAllSettings) {
+    inflightAllSettings = fetchSettings()
+      .then((data) => {
+        cachedAllSettings = { data, expires: Date.now() + ALL_SETTINGS_TTL_MS };
+        return data;
+      })
+      .finally(() => {
+        inflightAllSettings = null;
+      });
+  }
+  return inflightAllSettings;
 }
 
-export function invalidateAllSettingsCache(): void {}
+export function invalidateAllSettingsCache(): void {
+  cachedAllSettings = null;
+}
 
 export function useAllSettings() {
   return useQuery({

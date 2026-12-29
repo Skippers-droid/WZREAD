@@ -45,9 +45,13 @@ export function FontsLanguageForm() {
             const fontLabel =
               fontKey === 'cosmic_neue'
                 ? t('fonts_language.font_cosmic_neue')
-                : fontKey === 'open_dyslexic'
-                  ? t('fonts_language.font_open_dyslexic')
-                  : t('fonts_language.font_arial');
+                : fontKey === 'arial'
+                  ? t('fonts_language.font_arial')
+                  : fontKey === 'open_dyslexic'
+                    ? 'Open Dyslexic'
+                    : fontKey === 'lexend'
+                      ? 'Lexend'
+                      : 'Atkinson Hyperlegible';
             return (
               <MenuItem key={key} value={fontKey} sx={{ fontFamily: value }}>
                 {fontLabel}

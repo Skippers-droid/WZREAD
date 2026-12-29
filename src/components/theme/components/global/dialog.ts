@@ -1,15 +1,13 @@
 import type { Theme } from '@mui/material/styles'
 
 export const MuiDialog = {
+  defaultProps: {
+    transitionDuration: 150,
+  },
   styleOverrides: {
     root: {
       '& .MuiBackdrop-root': {
-        backdropFilter: 'blur(10px)',
         backgroundColor: 'rgba(0, 0, 0, 0.55)',
-      },
-
-      '& .MuiDialog-paper': {
-        animation: 'dialogFadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
       },
     },
 
@@ -20,7 +18,7 @@ export const MuiDialog = {
       border: `1px solid ${theme.palette.divider}`,
       boxShadow: '0 8px 24px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.05)',
       overflow: 'hidden',
-      transition: 'all 0.2s ease',
+      transition: 'border-color 0.2s ease',
 
       '&.MuiDialog-paperScrollPaper': {
         maxHeight: 'calc(100% - 64px)',

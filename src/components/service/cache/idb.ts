@@ -64,3 +64,60 @@ export async function clearCachedComics(): Promise<void> {
   } catch {
   }
 }
+
+export interface FeaturedCache {
+  latest: any[];
+  trending: any[];
+}
+
+export async function getCachedFeatured(): Promise<FeaturedCache | null> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get('homeFeatured');
+      req.onsuccess = () => {
+        const entry: { data: FeaturedCache; at: number } | undefined = req.result;
+        if (!entry) {
+          resolve(null);
+          return;
+        }
+        if (Date.now() - entry.at >= STALE_MS) {
+          resolve(null);
+          return;
+        }
+        resolve(entry.data);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function setCachedFeatured(data: FeaturedCache): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.put({ key: 'homeFeatured', data, at: Date.now() });
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {}
+}
+
+export async function clearCachedFeatured(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.delete('homeFeatured');
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {}
+}

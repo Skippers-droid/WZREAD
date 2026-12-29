@@ -34,7 +34,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https: wss: ws://127.0.0.1:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none';",
+      "csp": "default-src 'self'; connect-src 'self' https: wss: ws://127.0.0.1:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: theme: http://theme.localhost; font-src 'self' https://fonts.gstatic.com theme: http://theme.localhost; media-src 'self' theme: http://theme.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; frame-src 'self' theme: http://theme.localhost;",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },

@@ -40,9 +40,11 @@ pub async fn save_reading_history_event(
         "cover": cover,
     });
 
+    let event = serde_json::json!({ "jsonrpc": "2.0", "method": "reading_history", "params": event_payload });
     if let Some(app) = get_app_handle() {
-        let _ = app.emit("app:event", serde_json::json!({ "jsonrpc": "2.0", "method": "reading_history", "params": event_payload }));
+        let _ = app.emit("app:event", event.clone());
     }
+    crate::push_app_event(event);
 
     // Auto-sync to tracker if sync_after_reading is enabled
     let key = format!("tracked_manga_{}_{}", extension_id, id);
@@ -105,9 +107,11 @@ pub async fn get_reading_history_event(
         "history": history,
     });
 
+    let event = serde_json::json!({ "jsonrpc": "2.0", "method": "reading_history", "params": event_payload });
     if let Some(app) = get_app_handle() {
-        let _ = app.emit("app:event", serde_json::json!({ "jsonrpc": "2.0", "method": "reading_history", "params": event_payload }));
+        let _ = app.emit("app:event", event.clone());
     }
+    crate::push_app_event(event);
 
     serde_json::to_value(history).map_err(|e| e.to_string())
 }

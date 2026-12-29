@@ -15,7 +15,7 @@ import {
 } from '@mui/material';
 import { CoverImage } from '~/components/theme/components/global/coverImage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { listen } from '@tauri-apps/api/event';
+import { subscribeAppEvents } from '~/components/service/hooks/events/useAppEvents';
 import { fetchLatestUpdates, fetchTrackedComics } from '~/components';
 
 function statusColor(status: string | null | undefined): 'success' | 'warning' | 'default' {
@@ -50,7 +50,7 @@ function UpdatesList({ items, navigate }: { items: any[]; navigate: (path: strin
           <Card
             key={comic.id}
             sx={{ border: `1px solid ${theme.palette.divider}` }}
-            onClick={() => navigate(`/details/${comic.extension_id}/${comic.ext_id}`)}
+            onClick={() => navigate(`/details/${encodeURIComponent(comic.extension_id)}/${encodeURIComponent(comic.ext_id)}`)}
           >
             <CardActionArea sx={{ display: 'flex', alignItems: 'stretch', justifyContent: 'flex-start' }}>
               <Box sx={{ width: 64, alignSelf: 'stretch', flexShrink: 0, minWidth: 0 }}>
@@ -109,27 +109,12 @@ export function Updates() {
   });
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    listen<any>('app:event', (event) => {
-      const message = event.payload;
-      if (message?.jsonrpc === '2.0' && message.method === 'comic_updated') {
+    return subscribeAppEvents((type) => {
+      if (type === 'comic_updated') {
         queryClient.invalidateQueries({ queryKey: ['latestUpdates'] });
         queryClient.invalidateQueries({ queryKey: ['trackingUpdates'] });
       }
-    })
-      .then((fn) => {
-        if (cancelled) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
+    });
   }, [queryClient]);
 
   const latestItems: any[] = (latestUpdates || []).filter((c: any) => c);

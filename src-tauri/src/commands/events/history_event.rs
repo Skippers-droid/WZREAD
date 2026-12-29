@@ -18,6 +18,7 @@ pub(crate) async fn dispatch(
     let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
 
     match operation {
+        "reading_history" => reading_history_with(pool, payload),
         "get_reading_history_ext" => {
             let history = ReadingHistoryService::get_reading_history_ext(
                 &conn,
@@ -87,16 +88,15 @@ pub(crate) async fn dispatch(
                 "page_number": req_i64(payload, "page_number"),
                 "cover": req_opt_str(payload, "cover"),
             });
+            let event = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "reading_history",
+                "params": event_payload
+            });
             if let Some(app) = get_app_handle() {
-                let _ = app.emit(
-                    "app:event",
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "method": "reading_history",
-                        "params": event_payload
-                    }),
-                );
+                let _ = app.emit("app:event", event.clone());
             }
+            crate::push_app_event(event);
             Ok(serde_json::json!({ "success": true }))
         }
         "get_reading_history_event" => {
@@ -110,16 +110,15 @@ pub(crate) async fn dispatch(
                 "id": id,
                 "history": history,
             });
+            let event = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "reading_history",
+                "params": event_payload
+            });
             if let Some(app) = get_app_handle() {
-                let _ = app.emit(
-                    "app:event",
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "method": "reading_history",
-                        "params": event_payload
-                    }),
-                );
+                let _ = app.emit("app:event", event.clone());
             }
+            crate::push_app_event(event);
             serde_json::to_value(history).map_err(|e| e.to_string())
         }
         _ => Err(format!("Unknown history operation: {}", operation)),

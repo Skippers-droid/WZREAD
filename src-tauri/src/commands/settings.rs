@@ -410,17 +410,11 @@ pub async fn server_info() -> Result<Value, String> {
     server_info_impl().await
 }
 
-#[cfg(not(target_os = "android"))]
 async fn server_info_impl() -> Result<Value, String> {
     Ok(match crate::server::info() {
         Some((url, token)) => serde_json::json!({ "url": url, "token": token }),
         None => Value::Null,
     })
-}
-
-#[cfg(target_os = "android")]
-async fn server_info_impl() -> Result<Value, String> {
-    Ok(Value::Null)
 }
 
 #[tauri::command(rename_all = "snake_case")]

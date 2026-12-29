@@ -1,54 +1,83 @@
-import { Box, CardActionArea, Typography } from '@mui/material';
-import { PyrenzCard } from '../pyrenzCard';
+import { Box, Typography } from '@mui/material';
 import { CoverImage } from './coverImage';
 
-export function ComicCard({ comic, onClick, height = 200, fontSize = '0.9rem' }: { comic: any; onClick: () => void; height?: number; fontSize?: string }) {
+function latestChapterText(comic: any): string | null {
+  const raw =
+    comic?.latest_chapter ??
+    comic?.latestChapter ??
+    comic?.latest_chapter_number ??
+    null;
+  if (raw === null || raw === undefined || raw === '') return null;
+  return `Chapter ${raw}`;
+}
+
+interface ComicCardProps {
+  comic: any;
+  onClick: () => void;
+  subtitle?: string | null;
+}
+
+export function ComicCard({ comic, onClick, subtitle }: ComicCardProps) {
+  const chapter = subtitle !== undefined ? subtitle : latestChapterText(comic);
   return (
-    <PyrenzCard
-      sx={{
-        p: 0,
-        overflow: 'hidden',
-        cursor: 'pointer',
-        display: 'flex',
-        flexDirection: 'column',
-        position: 'relative',
-        transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-        borderRadius: 2,
-        '&:hover': {
-          transform: 'scale(1.02)',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+    <Box
+      data-ui="comic.card"
+      onClick={onClick}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onClick();
         }
       }}
-      onClick={onClick}
+      sx={{
+        width: '100%',
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        cursor: 'pointer',
+        outline: 'none',
+      }}
     >
-      <CardActionArea sx={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', height: '100%' }}>
-        <CoverImage src={comic.cover} title={comic.title} height={height} radius={2} />
-        <Box
-          sx={{
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            p: 1,
-            background: 'linear-gradient(to top, rgba(0,0,0,0.7) 0%, transparent 100%)',
-            borderBottomLeftRadius: 2,
-            borderBottomRightRadius: 2,
-          }}
+      <Box
+        className="comic-cover"
+        sx={{
+          aspectRatio: '2 / 3',
+          width: '100%',
+          borderRadius: '12px',
+          overflow: 'hidden',
+          bgcolor: 'action.hover',
+          transition: 'transform 160ms ease, box-shadow 160ms ease',
+        }}
+      >
+        <CoverImage src={comic.cover} title={comic.title} height="100%" radius={0} />
+      </Box>
+      <Typography
+        variant="body2"
+        sx={{
+          mt: 1,
+          color: 'text.primary',
+          fontWeight: 600,
+          fontSize: '0.875rem',
+          lineHeight: 1.25,
+          display: '-webkit-box',
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
+        {comic.title || comic.comic_title || 'Untitled'}
+      </Typography>
+      {chapter ? (
+        <Typography
+          variant="caption"
+          noWrap
+          sx={{ color: 'text.secondary', mt: 0.25 }}
         >
-          <Typography
-            variant="body2"
-            noWrap
-            sx={{
-              color: '#ffffff',
-              fontWeight: 'medium',
-              fontSize: fontSize,
-              textShadow: '0 1px 4px rgba(0,0,0,0.5)',
-            }}
-          >
-            {comic.title}
-          </Typography>
-        </Box>
-      </CardActionArea>
-    </PyrenzCard>
+          {chapter}
+        </Typography>
+      ) : null}
+    </Box>
   );
 }

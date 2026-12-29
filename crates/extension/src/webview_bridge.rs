@@ -8,13 +8,13 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 static WEBVIEW_BRIDGE: OnceCell<Arc<WebviewBridge>> = OnceCell::new();
-static TRANSPORT: OnceCell<Arc<dyn Fn(&str) + Send + Sync>> = OnceCell::new();
+static TRANSPORT: OnceCell<Arc<dyn Fn(&str) -> bool + Send + Sync>> = OnceCell::new();
 
 pub fn set_webview_bridge(bridge: Arc<WebviewBridge>) {
     let _ = WEBVIEW_BRIDGE.set(bridge);
 }
 
-pub fn set_transport(publish: Arc<dyn Fn(&str) + Send + Sync>) {
+pub fn set_transport(publish: Arc<dyn Fn(&str) -> bool + Send + Sync>) {
     let _ = TRANSPORT.set(publish);
 }
 
@@ -137,9 +137,12 @@ impl WebviewBridge {
                 .unwrap_or_default();
                 if frame.is_empty() {
                     Err(anyhow::anyhow!("Failed to serialize extension request"))
-                } else {
-                    publish(&frame);
+                } else if publish(&frame) {
                     Ok(())
+                } else {
+                    self.app_handle
+                        .emit("extension:request", &request)
+                        .map_err(|e| anyhow::anyhow!("Failed to send extension request: {}", e))
                 }
             }
             None => self

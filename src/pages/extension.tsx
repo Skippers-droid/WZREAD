@@ -56,7 +56,7 @@ export function ExtensionPage() {
 
   const handleItemClick = (item: any) => {
     if (extensionId && item.slug) {
-      navigate(`/details/${extensionId}/${item.slug}`);
+      navigate(`/details/${encodeURIComponent(extensionId)}/${encodeURIComponent(item.slug || item.id)}`);
     }
   };
 
@@ -214,7 +214,7 @@ export function ExtensionPage() {
           </Box>
         </Paper>
 
-        <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+        <Box sx={{ mb: 3, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
           <ToggleButtonGroup
             value={viewMode}
             exclusive
@@ -224,6 +224,23 @@ export function ExtensionPage() {
               }
             }}
             aria-label="view mode"
+            sx={{
+              '& .MuiToggleButton-root': {
+                bgcolor: 'transparent',
+                color: theme.palette.text.secondary,
+                border: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                '&:hover': { bgcolor: 'transparent' },
+                '&.Mui-selected': {
+                  bgcolor: 'transparent',
+                  color: theme.palette.text.primary,
+                  border: 'none',
+                  '&:hover': { bgcolor: 'transparent' },
+                },
+              },
+            }}
           >
             <ToggleButton value="popular" aria-label="popular">
               <WhatshotIcon sx={{ mr: 1 }} />
@@ -238,10 +255,6 @@ export function ExtensionPage() {
               Filter
             </ToggleButton>
           </ToggleButtonGroup>
-
-          <Typography variant="body2" sx={{ color: theme.palette.text.disabled }}>
-            {isLoading ? 'Loading...' : `Page ${page} of ${totalPages} (${items.length} items)`}
-          </Typography>
         </Box>
 
         {isLoading && items.length === 0 ? (
@@ -362,7 +375,7 @@ export function ExtensionPage() {
                     py: 0.5,
                   }}
                 >
-                  {isLoading ? <CircularProgress size={20} sx={{ color: theme.palette.primary.contrastText }} /> : 'Load More'}
+                  {isLoading ? <CircularProgress size={20} sx={{ color: '#ffffff' }} /> : 'Load More'}
                 </Button>
               </Box>
             </Box>

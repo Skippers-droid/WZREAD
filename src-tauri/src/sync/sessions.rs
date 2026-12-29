@@ -1,16 +1,15 @@
 use std::collections::HashMap;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use serde::Serialize;
 
-static HOST: OnceLock<Mutex<Option<HostState>>> = OnceLock::new();
+use crate::db::DbPool;
+
 static SESSIONS: OnceLock<Mutex<HashMap<u64, Arc<Mutex<SyncSession>>>>> = OnceLock::new();
 static NEXT_ID: OnceLock<Mutex<u64>> = OnceLock::new();
-
-pub fn host_state() -> &'static Mutex<Option<HostState>> {
-    HOST.get_or_init(|| Mutex::new(None))
-}
 
 pub fn sessions_map() -> &'static Mutex<HashMap<u64, Arc<Mutex<SyncSession>>>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -51,18 +50,65 @@ pub fn register_session(session: Arc<Mutex<SyncSession>>) {
     sessions_map().lock().unwrap().insert(id, session);
 }
 
+pub fn remove_session(session_id: u64) {
+    sessions_map().lock().unwrap().remove(&session_id);
+}
+
 pub fn get_session(session_id: u64) -> Option<Arc<Mutex<SyncSession>>> {
     sessions_map().lock().unwrap().get(&session_id).cloned()
 }
 
 pub struct HostState {
     pub port: u16,
-    pub listener: Option<TcpListener>,
+    pub shutdown: Arc<AtomicBool>,
 }
 
 pub fn start_mdns_advertiser(_port: u16) {}
 
-pub async fn accept_loop(_listener: TcpListener) {}
+pub async fn accept_loop(
+    listener: TcpListener,
+    pool: DbPool,
+    pairing_code: String,
+    shutdown: Arc<AtomicBool>,
+) {
+    let listener = match tokio::net::TcpListener::from_std(listener) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("sync host could not wrap listener: {e}");
+            return;
+        }
+    };
+
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                if shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            accepted = listener.accept() => {
+                match accepted {
+                    Ok((stream, peer_addr)) => {
+                        if shutdown.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let pool = pool.clone();
+                        let code = pairing_code.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = super::host_exchange(stream, peer_addr.to_string(), &pool, &code).await {
+                                tracing::warn!("sync exchange with {peer_addr} failed: {e}");
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!("sync host accept failed: {e}");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Serialize)]
 pub struct JsonService {

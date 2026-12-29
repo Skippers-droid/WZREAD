@@ -22,11 +22,10 @@ import ExtensionIcon from '@mui/icons-material/Extension';
 import UpdateIcon from '@mui/icons-material/Update';
 import HistoryIcon from '@mui/icons-material/History';
 import { invoke } from '@tauri-apps/api/core';
-import { SearchModal, ExtensionsTab, SourcesTab, fetchComicsWithTags } from '~/components';
+import { SearchModal, ExtensionsTab, SourcesTab } from '~/components';
+import { fetchSetting, setSetting } from '~/components/service/hooks/settings/useSettings';
 import { Updates } from './updates';
 const History = lazy(() => import('./history').then(m => ({ default: m.History })));
-
-const WELCOME_DISMISSED_KEY = 'welcome_browse_shown';
 
 export function Browse() {
   const theme = useTheme();
@@ -38,20 +37,29 @@ export function Browse() {
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const dismissed = window.localStorage.getItem(WELCOME_DISMISSED_KEY) === '1';
-      if (dismissed) return;
       try {
-        const data = await fetchComicsWithTags();
+        let onboarded: any = null;
+        try {
+          onboarded = await fetchSetting('onboard');
+        } catch {
+          onboarded = null;
+        }
+        if (onboarded == null) {
+          try {
+            onboarded = await invoke<any>('get_setting', { key: 'onboard' });
+          } catch {
+            onboarded = null;
+          }
+        }
         if (!active) return;
-        const tags = (data?.tags ?? []).filter((t: string) => t !== 'Latest' && t !== 'Trending');
-        if (tags.length > 0) return;
+        if (onboarded === true || onboarded === 'true' || onboarded === 1 || onboarded === '1') return;
         const dir = await invoke<string>('get_storage_dir');
         if (active) {
           setStorageDir(dir || '');
           setShowWelcome(true);
         }
       } catch (err) {
-        console.error('Failed to check library:', err);
+        console.error('Failed to check onboarding:', err);
       }
     };
     void load();
@@ -61,8 +69,12 @@ export function Browse() {
   }, []);
 
   const dismissWelcome = async () => {
-    window.localStorage.setItem(WELCOME_DISMISSED_KEY, '1');
     setShowWelcome(false);
+    try {
+      await setSetting('onboard', true);
+    } catch (err) {
+      console.error('Failed to save onboarding:', err);
+    }
     try {
       await invoke('finish_onboarding');
     } catch (err) {
@@ -75,10 +87,10 @@ export function Browse() {
   };
 
   return (
-    <Box sx={{ flexGrow: 1, overflow: 'hidden', bgcolor: 'transparent' }}>
+    <Box sx={{ flexGrow: 1, height: '100%', overflow: 'hidden', bgcolor: 'transparent' }}>
       <CssBaseline />
 
-      <Box component="main" sx={{ flexGrow: 1, overflow: 'hidden', bgcolor: 'transparent' }}>
+      <Box sx={{ flexGrow: 1, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', bgcolor: 'transparent' }}>
         <Container maxWidth={false} sx={{ height: '100%', overflow: 'hidden', bgcolor: 'transparent' }}>
           <Paper
             elevation={0}
@@ -157,6 +169,7 @@ export function Browse() {
             <Box
               sx={{
                 flex: 1,
+                minHeight: 0,
                 overflow: 'auto',
                 p: { xs: 1, sm: 3 },
                 bgcolor: 'transparent',

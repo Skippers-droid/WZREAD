@@ -20,6 +20,12 @@ pub(crate) fn build_comic_data(comic: &Comic) -> Value {
         "last_read": comic.last_read,
         "slug": comic.slug,
         "status": comic.status,
+        "type": comic.type_,
+        "kind": match comic.type_.as_deref() {
+            Some("novel") => "novel",
+            Some("anime") => "anime",
+            _ => "comic",
+        },
         "updated_at": comic.updated_at,
         "latest_chapter": comic.latest_chapter,
         "latest_chapter_date": comic.latest_chapter_date,
@@ -119,9 +125,11 @@ pub async fn save_comic(pool: State<'_, DbPool>, input: SaveComicInput) -> Resul
         tag_name: build_comic_data(&comic)
     });
 
+    let event = serde_json::json!({ "jsonrpc": "2.0", "method": "save_comic", "params": event_payload });
     if let Some(app) = get_app_handle() {
-        let _ = app.emit("app:event", serde_json::json!({ "jsonrpc": "2.0", "method": "save_comic", "params": event_payload }));
+        let _ = app.emit("app:event", event.clone());
     }
+    crate::push_app_event(event);
 
     Ok(response_payload)
 }

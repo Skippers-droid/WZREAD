@@ -4,14 +4,18 @@ pub mod extension;
 pub mod http_client;
 pub mod models;
 pub mod paths;
-#[cfg(not(target_os = "android"))]
 pub mod server;
 pub mod services;
 pub mod suwayomi;
 pub mod sync;
 
-use commands::database::wipe_database_command;
-use commands::database::{get_log_dir, list_log_files};
+#[cfg(target_os = "android")]
+pub mod android_jni;
+
+use commands::database::{
+    export_logs_to_downloads, get_log_dir, list_log_files, save_text_to_downloads,
+    wipe_database_command,
+};
 use commands::events::events;
 use commands::extension::{get_episode_streams, get_novel_chapter};
 use commands::settings::{
@@ -24,12 +28,12 @@ use commands::storage::{
 };
 use commands::library_scan::scan_library;
 use commands::extension_update::{get_auto_update_enabled, set_auto_update_enabled_cmd};
-use commands::theme::{list_custom_themes, pick_theme_folder};
-use commands::tts::speech;
-use commands::sync::{
-    sync_apply, sync_close_session, sync_discover, sync_pair, sync_preview, sync_start_host,
-    sync_status, sync_stop_host,
+use commands::theme::{
+    activate_theme_pack, deactivate_theme_pack, list_custom_themes, pick_theme_folder,
+    theme_safe_mode,
 };
+use commands::tts::speech;
+use commands::sync::{sync_connect, sync_start_host, sync_status, sync_stop_host};
 
 use extension::bus::{start_update_check_task, ExtensionBus};
 use extension::http_proxy::extension_fetch;
@@ -44,6 +48,15 @@ use tracing_subscriber;
 
 use wzread_extension::http_proxy::cloudflare_store_cookies as store_cf_cookies;
 use wzread_extension::{__cmd__extension_fetch, __tauri_command_name_extension_fetch};
+
+#[cfg(target_os = "android")]
+fn android_external_data_dir() -> Option<PathBuf> {
+    crate::android_jni::external_data_dir()
+}
+
+pub fn push_app_event(payload: serde_json::Value) {
+    crate::server::push_app_event(payload);
+}
 
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(move |info| {
@@ -143,16 +156,19 @@ pub fn run() {
         }
     }
     #[cfg(target_os = "android")]
-    let log_file: Option<PathBuf> = None;
+    let _log_file: Option<PathBuf> = None;
 
     let extensions_dir = paths::extensions_dir().unwrap_or_else(PathBuf::new);
 
     let extension_bus = Arc::new(ExtensionBus::new(extensions_dir, 300));
 
     let builder = Builder::default()
-        .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_dialog::init())
-        .manage(extension_bus);
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .plugin(tauri_plugin_dialog::init())
+            .register_uri_scheme_protocol("theme", |_ctx, request| {
+                commands::theme::serve_theme_pack(&request)
+            })
+            .manage(extension_bus);
 
 #[cfg(not(target_os = "android"))]
 let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
@@ -169,9 +185,14 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             pick_storage_folder,
             read_text_file,
             pick_theme_folder,
-            list_custom_themes,
-            speech,
+                        list_custom_themes,
+                        theme_safe_mode,
+                        activate_theme_pack,
+                        deactivate_theme_pack,
+                        speech,
             wipe_database_command,
+            save_text_to_downloads,
+            export_logs_to_downloads,
             get_app_state,
             save_initial_settings,
             finish_onboarding,
@@ -183,11 +204,7 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             sync_status,
             sync_start_host,
             sync_stop_host,
-            sync_discover,
-            sync_pair,
-            sync_preview,
-            sync_apply,
-            sync_close_session,
+            sync_connect,
             cloudflare_open_challenge,
             cloudflare_close_challenge,
             cloudflare_store_cookies,
@@ -197,6 +214,10 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             scan_library,
             get_auto_update_enabled,
             set_auto_update_enabled_cmd,
+            accounts_list,
+            accounts_create,
+            accounts_unlock,
+            accounts_set_avatar,
         ])
         .setup(move |app| {
             let setup_result: Result<(), String> = (|| {
@@ -218,7 +239,14 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
                         app_data_dir.display()
                     )
                 })?;
-                paths::set_app_data_dir(app_data_dir.clone());
+                let public_dir = android_external_data_dir().unwrap_or_else(|| app_data_dir.clone());
+                std::fs::create_dir_all(&public_dir).map_err(|e| {
+                    format!(
+                        "cannot create app data directory {}: {e}",
+                        public_dir.display()
+                    )
+                })?;
+                paths::set_app_data_dir(public_dir.clone());
                 tracing::info!("App data directory: {:?}", paths::app_data_dir());
 
                 init_logging(paths::log_dir());
@@ -231,12 +259,29 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             bridge.start_listener();
             crate::extension::webview_bridge::set_webview_bridge(bridge);
 
-            let pool = match db::init_pool() {
+            let root_pool = match db::init_pool() {
                 Ok(pool) => pool,
                 Err(e) => {
                     return Err(format!("Failed to initialize database: {:#}", e));
                 }
             };
+            crate::commands::accounts::set_root_pool(root_pool.clone());
+            let active_account = crate::commands::accounts::read_active_account_id();
+            let pool = match active_account {
+                Some(id) => match db::init_account_pool(id) {
+                    Ok(pool) => pool,
+                    Err(err) => {
+                        tracing::warn!(
+                            "Failed to open account database for {}: {:#}; using guest database",
+                            id,
+                            err
+                        );
+                        db::init_account_pool(0).unwrap_or_else(|_| root_pool.clone())
+                    }
+                },
+                None => db::init_account_pool(0).unwrap_or_else(|_| root_pool.clone()),
+            };
+            db::set_active_pool(pool.clone());
             if let Ok(conn) = db::DbConn::get(&pool) {
                 commands::settings::apply_extension_site_policy(&conn);
             }
@@ -359,11 +404,43 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
                 }
             }
 
-            #[cfg(not(target_os = "android"))]
             crate::server::start(pool.clone(), bus.clone());
 
-            Ok(())
-            })();
+                        if let Ok(conn) = db::DbConn::get(&pool) {
+                            let enabled = crate::services::SettingsService::get_setting::<serde_json::Value>(
+                                &conn,
+                                "web_access_enabled",
+                            )
+                            .ok()
+                            .flatten()
+                            .map(|v| match v {
+                                serde_json::Value::Bool(b) => b,
+                                serde_json::Value::String(s) => s == "true",
+                                _ => false,
+                            })
+                            .unwrap_or(false);
+                            let port = crate::services::SettingsService::get_setting::<serde_json::Value>(
+                                &conn,
+                                "web_port",
+                            )
+                            .ok()
+                            .flatten()
+                            .and_then(|v| match v {
+                                serde_json::Value::Number(n) => n.as_u64().map(|n| n as u16),
+                                serde_json::Value::String(s) => s.trim().parse::<u16>().ok(),
+                                _ => None,
+                            })
+                            .unwrap_or(crate::server::web::DEFAULT_WEB_PORT);
+                            drop(conn);
+                            if enabled {
+                                if let Err(e) = crate::server::web::apply(&pool, true, port) {
+                                    tracing::warn!("Web access server failed to start: {}", e);
+                                }
+                            }
+                        }
+
+                        Ok(())
+                        })();
             if let Err(message) = setup_result {
                 show_startup_error(app, &message);
             }
@@ -377,13 +454,11 @@ let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
             tauri::RunEvent::ExitRequested { .. } => {
                 #[cfg(not(target_os = "android"))]
                 crate::suwayomi::shutdown();
-                #[cfg(not(target_os = "android"))]
                 crate::server::shutdown();
             }
             tauri::RunEvent::Exit { .. } => {
                 #[cfg(not(target_os = "android"))]
                 crate::suwayomi::shutdown();
-                #[cfg(not(target_os = "android"))]
                 crate::server::shutdown();
             }
             _ => {}
@@ -484,6 +559,54 @@ async fn cloudflare_get_cookies(
 ) -> Result<Vec<String>, String> {
     wzread_extension::http_proxy::cloudflare_get_cookies(extension_id, domain)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn accounts_list(pool: tauri::State<'_, db::DbPool>) -> Result<serde_json::Value, String> {
+    crate::commands::accounts::accounts_list(pool.inner())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn accounts_create(
+    name: String,
+    password: String,
+    avatar: String,
+    pool: tauri::State<'_, db::DbPool>,
+) -> Result<serde_json::Value, String> {
+    let pool = pool.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::accounts::accounts_create(&pool, &name, &password, &avatar)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn accounts_unlock(
+    id: i64,
+    password: String,
+    pool: tauri::State<'_, db::DbPool>,
+) -> Result<serde_json::Value, String> {
+    let pool = pool.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::accounts::accounts_unlock(&pool, id, &password)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn accounts_set_avatar(
+    id: i64,
+    source_path: String,
+    pool: tauri::State<'_, db::DbPool>,
+) -> Result<serde_json::Value, String> {
+    let pool = pool.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::accounts::accounts_set_avatar(&pool, id, &source_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

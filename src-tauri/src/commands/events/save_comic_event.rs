@@ -38,9 +38,11 @@ pub async fn emit_save_comic_event(
         tag_name: build_comic_data(&comic)
     });
 
+    let event = serde_json::json!({ "jsonrpc": "2.0", "method": "save_comic", "params": event_payload });
     if let Some(app) = get_app_handle() {
-        let _ = app.emit("app:event", serde_json::json!({ "jsonrpc": "2.0", "method": "save_comic", "params": event_payload }));
+        let _ = app.emit("app:event", event.clone());
     }
+    crate::push_app_event(event);
 
     Ok(serde_json::json!({
         "comic": build_comic_data(&comic)

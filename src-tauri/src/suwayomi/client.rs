@@ -118,7 +118,20 @@ impl SuwayomiClient {
         Ok(json!({ "queued": true }))
     }
 
+    fn absolute_icon_url(base: &str, url: &str) -> Option<String> {
+        if url.is_empty() {
+            None
+        } else if url.starts_with('/') {
+            Some(format!("{}{}", base.trim_end_matches('/'), url))
+        } else {
+            Some(url.to_string())
+        }
+    }
+
     pub async fn installed_sources(&self) -> Result<Vec<SuwayomiSource>> {
+        let image_base = super::image_base()
+            .await
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", super::config::IMAGE_PROXY_PORT));
         let data = self
             .graphql(
                 "{
@@ -167,8 +180,7 @@ impl SuwayomiClient {
                     icon_url: node
                         .get("iconUrl")
                         .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                        .filter(|s| !s.is_empty()),
+                        .and_then(|s| Self::absolute_icon_url(&image_base, s)),
                     home_url: node
                         .get("homeUrl")
                         .and_then(|v| v.as_str())
@@ -548,6 +560,9 @@ impl SuwayomiClient {
     }
 
     pub async fn list_extensions(&self, url: &str) -> Result<Vec<StoreExtension>> {
+        let image_base = super::image_base()
+            .await
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", super::config::IMAGE_PROXY_PORT));
         let data = self
             .graphql(
                 "query($url: String!) {
@@ -595,8 +610,7 @@ impl SuwayomiClient {
                     icon_url: node
                         .get("iconUrl")
                         .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                        .filter(|s| !s.is_empty()),
+                        .and_then(|s| Self::absolute_icon_url(&image_base, s)),
                     is_installed: node
                         .get("isInstalled")
                         .and_then(|v| v.as_bool())
