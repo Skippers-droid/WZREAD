@@ -133,7 +133,6 @@ export function Chapter() {
   });
 
 
-  // --- Reading progress ---
   const {
     currentPage,
     currentOffset,
@@ -149,7 +148,6 @@ export function Chapter() {
     cover: comicData?.cover || undefined,
   });
 
-  // --- Navigation / scroll ---
   const isPagedMode = readingMode.startsWith('paged-') && !isNovelBook;
   const [autoScrollPlaying, setAutoScrollPlaying] = useState(false);
 
@@ -219,8 +217,6 @@ export function Chapter() {
     id: id || '',
     chapterNumber: chapterNumber || '',
   });
-
-  // --- TTS ---
 
   useChapterAnime({
     isAnimeBook,
