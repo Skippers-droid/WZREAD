@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 
 export type ParagraphTranslateStatus = 'idle' | 'working' | 'done' | 'error';
 
@@ -56,10 +57,30 @@ function apiUrlFor(raw: string): string {
 async function translateParagraph(text: string, api: NovelTranslateApi): Promise<string> {
   if (!api.url?.trim()) throw new Error('No translation API configured');
   if (!api.model?.trim()) throw new Error('No translation model configured');
+  const from = api.from?.trim() || '';
+  const to = api.to?.trim() || 'English';
+  try {
+    const result: any = await invoke('translate_text', {
+      text,
+      from,
+      to,
+      api_url: api.url.trim(),
+      api_key: api.key || '',
+      model: api.model.trim(),
+    });
+    const translated = result?.translated;
+    if (typeof translated === 'string' && translated.trim()) return translated.trim();
+    throw new Error('Empty translation');
+  } catch (error) {
+    const message = String((error as any)?.message || error || '').toLowerCase();
+    const missingCommand =
+      message.includes('unknown command') ||
+      message.includes('not found') ||
+      message.includes('unsupported');
+    if (!missingCommand) throw error;
+  }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (api.key) headers.Authorization = `Bearer ${api.key}`;
-  const from = api.from?.trim();
-  const to = api.to?.trim() || 'English';
   const instruction = from
     ? `Translate the following paragraph from ${from} to ${to}. Reply ONLY with the translated paragraph.`
     : `Translate the following paragraph to ${to}. Reply ONLY with the translated paragraph.`;
@@ -181,6 +202,12 @@ export const novelTranslateEngine = {
     return () => {
       listeners.delete(fn);
     };
+  },
+  getTranslated(index: number): string | null {
+    return results.get(pageId(index)) ?? null;
+  },
+  getStatus(index: number): ParagraphTranslateStatus {
+    return status.get(pageId(index)) ?? 'idle';
   },
 };
 

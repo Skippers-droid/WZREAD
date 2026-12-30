@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -49,6 +49,7 @@ export function History() {
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [deletingAll, setDeletingAll] = useState(false);
+  const rawHistoryRef = useRef<any[] | null>(null);
 
   const filteredItems = historyItems.filter((item) => {
     const q = searchQuery.trim().toLowerCase();
@@ -87,7 +88,8 @@ export function History() {
       try {
         setError(null);
         
-        const allHistory = await getReadingHistory();
+        const allHistory = rawHistoryRef.current ?? (await getReadingHistory());
+        rawHistoryRef.current = allHistory;
 
                 const comicIndex = new Map<string, any>();
                 for (const c of comics ?? []) {
@@ -143,10 +145,8 @@ export function History() {
       }
     };
 
-    if (!comicsLoading) {
-      loadHistory();
-    }
-  }, [comics, comicsLoading]);
+    void loadHistory();
+  }, [comics]);
 
   const handleContinueReading = (item: HistoryItem) => {
     navigate(`/chapter/${encodeURIComponent(item.extension_id)}/${encodeURIComponent(item.id)}/${encodeURIComponent(String(item.chapter_number))}`);

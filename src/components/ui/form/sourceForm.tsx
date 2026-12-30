@@ -18,6 +18,7 @@ import {
   Paper,
   Typography,
   TextField,
+  MenuItem,
   Button,
   Alert,
   CircularProgress,
@@ -37,6 +38,7 @@ import {
 } from '@mui/material'
 
 import AddIcon from '@mui/icons-material/Add'
+import { MediaServerForm } from './mediaServerForm'
 import DeleteIcon from '@mui/icons-material/Delete'
 import SourceIcon from '@mui/icons-material/Source'
 
@@ -50,6 +52,9 @@ export function SourceForm() {
   const [openAddDialog, setOpenAddDialog] = useState(false)
   const [newSourceName, setNewSourceName] = useState('')
   const [newSourceLink, setNewSourceLink] = useState('')
+  const [sourceType, setSourceType] = useState<'manifest' | 'aidoku' | 'lnreader'>('manifest')
+  const [aidokuUrl, setAidokuUrl] = useState('')
+  const [lnUrl, setLnUrl] = useState('')
   const [saving, setSaving] = useState(false)
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
@@ -239,6 +244,60 @@ export function SourceForm() {
     }
   }, [queryClient])
 
+  const resetExternalForm = () => {
+    setAidokuUrl('')
+    setLnUrl('')
+  }
+
+  const handleAddExternalSource = async () => {
+    const url = sourceType === 'aidoku' ? aidokuUrl.trim() : lnUrl.trim()
+    if (!url) {
+      setSnackbar({
+        open: true,
+        message: sourceType === 'aidoku' ? 'Enter an Aidoku source list URL' : 'Enter an LNReader plugin list URL',
+        severity: 'error',
+      })
+      return
+    }
+    let host = ''
+    try {
+      host = new URL(url).hostname
+    } catch {
+      host = ''
+    }
+    const link =
+      sourceType === 'aidoku'
+        ? `aidoku:${url}`
+        : `lnreader:${url.toLowerCase().includes('github.com/lnreader/lnreader-plugins') && !url.toLowerCase().endsWith('.json') ? 'https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json' : url}`
+    const sourceName =
+      sourceType === 'aidoku'
+        ? `Aidoku${host ? ` - ${host}` : ''}`
+        : `LNReader${host ? ` - ${host}` : ''}`
+    try {
+      setSaving(true)
+      const created = await saveSource({
+        source_name: sourceName,
+        source_link: link,
+        is_active: true,
+      })
+      setSnackbar({ open: true, message: `Source "${created?.source_name || sourceName}" added`, severity: 'success' })
+      setOpenAddDialog(false)
+      resetExternalForm()
+      queryClient.setQueryData(['sources'], (prev: any[] | undefined) => [...(prev || []), created])
+      queryClient.invalidateQueries({ queryKey: ['extensions'] })
+      queryClient.invalidateQueries({ queryKey: ['sourceExtensions'] })
+      invalidateAllSettingsCache()
+    } catch (error) {
+      setSnackbar({
+        open: true,
+        message: (error as Error).message || 'Failed to add source',
+        severity: 'error',
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleAddSource = async () => {
     if (!newSourceName.trim() || !newSourceLink.trim()) {
       setSnackbar({
@@ -391,6 +450,7 @@ export function SourceForm() {
                       color: isActive ? theme.palette.primary.main : theme.palette.text.disabled 
                     }} />
                     <ListItemText
+                      sx={{ minWidth: 0, mr: 5 }}
                       primary={
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                           <Typography variant="body1" component="span" sx={{ color: theme.palette.text.primary }}>
@@ -416,7 +476,8 @@ export function SourceForm() {
                           variant="body2"
                           component="span"
                           noWrap
-                          sx={{ color: theme.palette.text.secondary, display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                          title={source.source_link}
+                          sx={{ color: theme.palette.text.secondary, display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
                           {source.source_link}
                         </Typography>
@@ -645,6 +706,8 @@ export function SourceForm() {
         )}
       </Paper>
 
+      <MediaServerForm />
+
             <Dialog
         open={trackerDialogOpen}
         onClose={() => setTrackerDialogOpen(false)}
@@ -768,34 +831,78 @@ export function SourceForm() {
         </DialogTitle>
         <DialogContent>
           <TextField
-            autoFocus
+            select
             margin="dense"
-            label="Source Name"
-            type="text"
+            label="Source Type"
             fullWidth
-            value={newSourceName}
-            onChange={(e) => setNewSourceName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && newSourceName.trim() && newSourceLink.trim()) {
-                handleAddSource()
-              }
-            }}
+            value={sourceType}
+            onChange={(e) => setSourceType(e.target.value as 'manifest' | 'aidoku' | 'lnreader')}
             sx={{ mb: 2 }}
-          />
-          <TextField
-            margin="dense"
-            label="Source Link (URL to manifest.json)"
-            type="url"
-            fullWidth
-            value={newSourceLink}
-            onChange={(e) => setNewSourceLink(e.target.value)}
-            placeholder="https://example.com/extensions/manifest.json"
-            sx={{ mb: 2 }}
-          />
+          >
+            <MenuItem value="manifest">Manifest / Suwayomi</MenuItem>
+            <MenuItem value="aidoku">Aidoku</MenuItem>
+            <MenuItem value="lnreader">LNReader</MenuItem>
+          </TextField>
+          {sourceType === 'manifest' ? (
+            <>
+              <TextField
+                autoFocus
+                margin="dense"
+                label="Source Name"
+                type="text"
+                fullWidth
+                value={newSourceName}
+                onChange={(e) => setNewSourceName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newSourceName.trim() && newSourceLink.trim()) {
+                    handleAddSource()
+                  }
+                }}
+                sx={{ mb: 2 }}
+              />
+              <TextField
+                margin="dense"
+                label="Source Link (URL to manifest.json)"
+                type="url"
+                fullWidth
+                value={newSourceLink}
+                onChange={(e) => setNewSourceLink(e.target.value)}
+                placeholder="https://example.com/extensions/manifest.json"
+                sx={{ mb: 2 }}
+              />
+            </>
+          ) : sourceType === 'aidoku' ? (
+            <TextField
+              autoFocus
+              margin="dense"
+              label="Aidoku source list URL"
+              type="url"
+              fullWidth
+              value={aidokuUrl}
+              onChange={(e) => setAidokuUrl(e.target.value)}
+              placeholder="https://example.com/index.json"
+              sx={{ mb: 2 }}
+            />
+          ) : (
+            <TextField
+              autoFocus
+              margin="dense"
+              label="LNReader plugin list URL or GitHub repo"
+              type="url"
+              fullWidth
+              value={lnUrl}
+              onChange={(e) => setLnUrl(e.target.value)}
+              placeholder="https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json"
+              sx={{ mb: 2 }}
+            />
+          )}
         </DialogContent>
         <DialogActions sx={{ p: 2, gap: 1 }}>
           <Button
-            onClick={() => setOpenAddDialog(false)}
+            onClick={() => {
+              setOpenAddDialog(false)
+              resetExternalForm()
+            }}
             sx={{
               color: theme.palette.text.secondary,
               '&:hover': { color: theme.palette.text.primary },
@@ -803,13 +910,23 @@ export function SourceForm() {
           >
             Cancel
           </Button>
-          <Button
-            onClick={handleAddSource}
-            variant="outlined"
-            disabled={saving || !newSourceName.trim() || !newSourceLink.trim()}
-          >
-            {saving ? <CircularProgress size={24} sx={{ color: 'white' }} /> : 'Add'}
-          </Button>
+          {sourceType === 'manifest' ? (
+            <Button
+              onClick={handleAddSource}
+              variant="outlined"
+              disabled={saving || !newSourceName.trim() || !newSourceLink.trim()}
+            >
+              {saving ? <CircularProgress size={24} sx={{ color: 'white' }} /> : 'Add'}
+            </Button>
+          ) : (
+            <Button
+              onClick={handleAddExternalSource}
+              variant="outlined"
+              disabled={saving || (sourceType === 'aidoku' ? !aidokuUrl.trim() : !lnUrl.trim())}
+            >
+              {saving ? <CircularProgress size={24} sx={{ color: 'white' }} /> : 'Add'}
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
 

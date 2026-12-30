@@ -625,7 +625,9 @@ export function AdvanceForm() {
           </Box>
         </Box>
       </Paper>
-            <NetworkForm />
+            <Box sx={{ mt: { xs: 2, sm: 3 } }}>
+              <NetworkForm />
+            </Box>
             <Snackbar
         open={snackbar.open}
         autoHideDuration={6000}

@@ -24,7 +24,6 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import LogoutIcon from '@mui/icons-material/Logout';
 import { SourceForm, ThemeForm, AdvanceForm, FontsLanguageForm, DownloadQueueForm, BackupRestoreForm, UnmigratedComics } from '~/components';
-import { isTauriRuntime } from '~/api/runtime';
 import { logoutAccount } from '~/api/account';
 import { TagsTab } from '~/components/ui/layout/tabs/TagsTab';
 
@@ -90,7 +89,7 @@ export function Settings() {
 
       {activeCategory === 'backup_migration' && (
         <>
-          {isTauriRuntime() && <BackupRestoreForm />}
+          <BackupRestoreForm />
           <UnmigratedComics />
         </>
       )}
@@ -141,21 +140,29 @@ export function Settings() {
                   </ListItemButton>
                 );
               })}
-                          </List>
-                          <Button
-                            startIcon={<LogoutIcon fontSize="small" />}
-                            onClick={() => void logoutAccount()}
-                            sx={{
-                              mt: 2,
-                              textTransform: 'none',
-                              color: theme.palette.text.secondary,
-                              justifyContent: 'flex-start',
-                              '&:hover': { color: theme.palette.error.main, bgcolor: theme.palette.action.hover },
-                            }}
-                          >
-                            Log out
-                          </Button>
-                        </Box>
+              <ListItemButton
+                onClick={() => void logoutAccount()}
+                sx={{
+                  py: 2,
+                  px: 2,
+                  '&:hover': { bgcolor: theme.palette.action.hover },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 0, mr: 1.5, color: theme.palette.text.secondary }}>
+                  <LogoutIcon fontSize="small" />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Log out"
+                  primaryTypographyProps={{
+                    sx: {
+                      fontWeight: 400,
+                      color: theme.palette.text.primary,
+                    },
+                  }}
+                />
+              </ListItemButton>
+            </List>
+          </Box>
 
                         <Box sx={{
                           width: 220,
@@ -207,22 +214,32 @@ export function Settings() {
                   </ListItem>
                 );
               })}
-                          </List>
-                          <Button
-                            startIcon={<LogoutIcon fontSize="small" />}
-                            onClick={() => void logoutAccount()}
-                            sx={{
-                              mt: 1,
-                              mb: 2,
-                              textTransform: 'none',
-                              color: theme.palette.text.secondary,
-                              justifyContent: 'flex-start',
-                              '&:hover': { color: theme.palette.error.main, bgcolor: theme.palette.action.hover },
-                            }}
-                          >
-                            Log out
-                          </Button>
-                        </Box>
+              <ListItem
+                sx={{
+                  borderRadius: 1,
+                  mb: 0.5,
+                  '&:hover': { bgcolor: theme.palette.action.hover },
+                }}
+              >
+                <ListItemButton
+                  onClick={() => void logoutAccount()}
+                  sx={{
+                    py: 1.5,
+                    '&:hover': { bgcolor: 'transparent' },
+                    '& .MuiListItemText-primary': {
+                      fontWeight: 400,
+                      color: theme.palette.text.primary,
+                    },
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: 0, mr: 1, color: theme.palette.text.secondary }}>
+                    <LogoutIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary="Log out" />
+                </ListItemButton>
+              </ListItem>
+            </List>
+          </Box>
 
                         <Box sx={{ flex: 1, p: { xs: 1, sm: 2 }, minWidth: 0, display: { xs: mobileCategory === null ? 'none' : 'block', lg: 'block' } }}>
             <Box sx={{ display: { xs: 'flex', lg: 'none' }, alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1 }}>

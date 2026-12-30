@@ -1,4 +1,4 @@
-import { Box, Typography, Chip, Button, Menu, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, TextField } from '@mui/material';
+import { Box, Typography, Chip, Button, Menu, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, TextField, CircularProgress } from '@mui/material';
 import { useEffect, useRef, useState, ReactNode } from 'react';
 import { FONT_FAMILIES } from '~/components/theme/overrides';
 import { FONT_SIZE_VALUES } from '~/components/ui/layout/sidebar/ReadingDrawer';
@@ -78,6 +78,25 @@ export function ChapterContent({
   useEffect(() => {
     comicTranslateEngine.setSettings(comicTranslate ?? null);
   }, [comicTranslate]);
+
+  const preloadedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (isNovelBook || isAnimeBook) return;
+    const depth = Math.max(0, Number(comicTranslate?.preloadDepth ?? 3));
+    if (depth <= 0) return;
+    const start = currentPage + 1;
+    const end = Math.min(images.length - 1, currentPage + depth);
+    for (let index = start; index <= end; index += 1) {
+      const source = images[index];
+      if (!source || preloadedRef.current.has(source)) continue;
+      preloadedRef.current.add(source);
+      const loader = new Image();
+      loader.referrerPolicy = 'no-referrer';
+      loader.decoding = 'async';
+      loader.src = source;
+    }
+  }, [images, currentPage, comicTranslate?.preloadDepth, isNovelBook, isAnimeBook]);
 
   useEffect(() => {
     novelTranslateEngine.setChapter(`${id || 'default'}#${chapterNumber || '0'}`);
@@ -268,85 +287,231 @@ export function ChapterContent({
   }
 
   return (
+    <ComicPageList
+      images={images}
+      currentPage={currentPage}
+      isPagedMode={isPagedMode}
+      readingMode={readingMode}
+      preloadDepth={Math.max(0, Number(comicTranslate?.preloadDepth ?? 3))}
+      comicTranslate={comicTranslate}
+      onPrevPage={onPrevPage}
+      onNextPage={onNextPage}
+    />
+  );
+}
+
+interface ComicPageListProps {
+  images: string[];
+  currentPage: number;
+  isPagedMode: boolean;
+  readingMode: string;
+  preloadDepth: number;
+  comicTranslate?: ComicDisplaySettings | null;
+  onPrevPage: () => void;
+  onNextPage: () => void;
+}
+
+function ComicPageList({
+  images,
+  currentPage,
+  isPagedMode,
+  readingMode,
+  preloadDepth,
+  comicTranslate,
+  onPrevPage,
+  onNextPage,
+}: ComicPageListProps) {
+  const [nearPages, setNearPages] = useState<Set<number>>(() => new Set());
+  const [loadedPages, setLoadedPages] = useState<Set<number>>(() => new Set());
+  const [failedPages, setFailedPages] = useState<Set<number>>(() => new Set());
+  const loadedRef = useRef<Set<number>>(new Set());
+  const ratioRef = useRef<Record<string, number>>({});
+  const pageRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const imagesKey = images.join('|');
+
+  useEffect(() => {
+    loadedRef.current = new Set();
+    setLoadedPages(new Set());
+    setFailedPages(new Set());
+    setNearPages(new Set());
+  }, [imagesKey]);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') {
+      setNearPages(new Set(images.map((_, index) => index)));
+      return;
+    }
+    const scroller = document.querySelector('main');
+    const root = scroller instanceof HTMLElement ? scroller : null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setNearPages((prev) => {
+          const next = new Set(prev);
+          let changed = false;
+          for (const entry of entries) {
+            const target = entry.target as HTMLElement;
+            const index = Number(target.dataset.pageIndex);
+            if (Number.isNaN(index)) continue;
+            if (entry.isIntersecting) {
+              if (!next.has(index)) {
+                next.add(index);
+                changed = true;
+              }
+            } else if (!loadedRef.current.has(index) && next.delete(index)) {
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      { root, rootMargin: '1400px 0px 2200px 0px', threshold: 0.01 },
+    );
+    const elements = pageRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
+    for (const element of elements) observer.observe(element);
+    return () => observer.disconnect();
+  }, [imagesKey]);
+
+  const translateEnabled = Boolean(comicTranslate?.translateEnabled);
+
+  return (
     <>
-      {images.map((image: string, index: number) => (
-        <Box
-          id={`page-${index}`}
-          key={index}
-          data-page-index={index}
-          sx={{
-            position: 'relative',
-            width: '100%',
-            display: 'flex',
-            justifyContent: 'center',
-            minHeight: '100px',
-            ...(isPagedMode && {
-              display: index === currentPage ? 'flex' : 'none',
-            }),
-            ...(readingMode === 'paged-rtl' && {
-              direction: 'rtl',
-            }),
-          }}
-        >
-          <img
-            src={image}
-            referrerPolicy="no-referrer"
-            alt={`Page ${index + 1}`}
-            loading="lazy"
-            style={{
+      {images.map((image, index) => {
+        const ratio = ratioRef.current[image];
+        const isLoaded = loadedPages.has(index);
+        const isFailed = failedPages.has(index);
+        const inEagerRange = index >= currentPage - 1 && index <= currentPage + Math.max(1, preloadDepth);
+        const shouldLoad = isPagedMode
+          ? index === currentPage || inEagerRange || nearPages.has(index) || isLoaded
+          : nearPages.has(index) || isLoaded || inEagerRange || index < 3;
+        const isNearCurrent = index >= currentPage - 1 && index <= currentPage + 2;
+        return (
+          <Box
+            id={`page-${index}`}
+            key={`${index}-${image}`}
+            data-page-index={index}
+            ref={(el: HTMLDivElement | null) => {
+              pageRefs.current[index] = el;
+            }}
+            sx={{
+              position: 'relative',
               width: '100%',
-              height: 'auto',
-              display: 'block',
-              borderRadius: 0,
+              display: isPagedMode ? (index === currentPage ? 'flex' : 'none') : 'flex',
+              justifyContent: 'center',
+              alignItems: 'flex-start',
+              ...(readingMode === 'paged-rtl' && {
+                direction: 'rtl',
+              }),
             }}
-            onError={(e) => {
-              const target = e.target as HTMLImageElement;
-              target.style.display = 'none';
-            }}
-          />
-          {comicTranslate?.translateEnabled && (
-            <ComicPageOverlay
-              index={index}
-              enabled={comicTranslate.translateEnabled && Boolean(comicTranslate.translateApiUrl)}
-              active={isPagedMode && currentPage === index}
-            />
-          )}
-          {isPagedMode && (
-            <>
-              <Box
-                onClick={() => {
-                  if (readingMode === 'paged-rtl') onNextPage();
-                  else onPrevPage();
+          >
+            {shouldLoad && !isFailed ? (
+              <img
+                src={image}
+                referrerPolicy="no-referrer"
+                alt={`Page ${index + 1}`}
+                loading={isNearCurrent ? 'eager' : 'lazy'}
+                decoding="async"
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  display: 'block',
+                  borderRadius: 0,
                 }}
-                sx={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: '18%',
-                  zIndex: 3,
-                  cursor: 'pointer',
+                onLoad={(e) => {
+                  const target = e.currentTarget;
+                  if (target.naturalWidth > 0 && target.naturalHeight > 0) {
+                    ratioRef.current[image] = target.naturalWidth / target.naturalHeight;
+                  }
+                  loadedRef.current.add(index);
+                  setLoadedPages((prev) => {
+                    if (prev.has(index)) return prev;
+                    const next = new Set(prev);
+                    next.add(index);
+                    return next;
+                  });
+                }}
+                onError={() => {
+                  setFailedPages((prev) => {
+                    if (prev.has(index)) return prev;
+                    const next = new Set(prev);
+                    next.add(index);
+                    return next;
+                  });
                 }}
               />
+            ) : isFailed ? (
               <Box
-                onClick={() => {
-                  if (readingMode === 'paged-rtl') onPrevPage();
-                  else onNextPage();
-                }}
                 sx={{
-                  position: 'absolute',
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: '18%',
-                  zIndex: 3,
-                  cursor: 'pointer',
+                  width: '100%',
+                  aspectRatio: ratio ? String(ratio) : '0.667',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'text.secondary',
+                  fontSize: '0.85rem',
+                  bgcolor: 'rgba(128,128,128,0.08)',
                 }}
+              >
+                Failed to load page {index + 1}
+              </Box>
+            ) : (
+              <Box
+                sx={{
+                  width: '100%',
+                  aspectRatio: ratio ? String(ratio) : '0.667',
+                  maxHeight: '85vh',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  bgcolor: 'rgba(128,128,128,0.08)',
+                }}
+              >
+                <CircularProgress size={20} sx={{ opacity: 0.35, color: 'text.secondary' }} />
+              </Box>
+            )}
+            {translateEnabled && (
+              <ComicPageOverlay
+                index={index}
+                enabled={translateEnabled && Boolean(comicTranslate?.translateApiUrl)}
+                active={isPagedMode && currentPage === index}
               />
-            </>
-          )}
-        </Box>
-      ))}
+            )}
+            {isPagedMode && (
+              <>
+                <Box
+                  onClick={() => {
+                    if (readingMode === 'paged-rtl') onNextPage();
+                    else onPrevPage();
+                  }}
+                  sx={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: '18%',
+                    zIndex: 3,
+                    cursor: 'pointer',
+                  }}
+                />
+                <Box
+                  onClick={() => {
+                    if (readingMode === 'paged-rtl') onPrevPage();
+                    else onNextPage();
+                  }}
+                  sx={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: '18%',
+                    zIndex: 3,
+                    cursor: 'pointer',
+                  }}
+                />
+              </>
+            )}
+          </Box>
+        );
+      })}
     </>
   );
 }

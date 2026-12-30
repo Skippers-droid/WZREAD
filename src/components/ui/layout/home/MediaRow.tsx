@@ -29,14 +29,33 @@ interface MediaRowProps {
 }
 
 function CardSkeleton({ width }: { width: number }) {
+  const theme = useTheme();
+  const fill = theme.palette.action.hover;
   return (
-    <Box sx={{ width, flexShrink: 0, scrollSnapAlign: 'start' }}>
-      <Skeleton
-        variant="rounded"
-        sx={{ width: '100%', aspectRatio: '2 / 3', borderRadius: '12px', transform: 'none' }}
-      />
-      <Skeleton variant="text" sx={{ mt: 1, width: '90%', transform: 'none' }} />
-      <Skeleton variant="text" sx={{ width: '55%', fontSize: '0.75rem', transform: 'none' }} />
+    <Box
+      sx={{
+        width,
+        flexShrink: 0,
+        scrollSnapAlign: 'start',
+        p: 1,
+        borderRadius: '14px',
+        bgcolor: theme.palette.background.paper,
+        border: `1px solid ${theme.palette.divider}`,
+      }}
+    >
+      <Box sx={{ width: '100%', aspectRatio: '2 / 3', borderRadius: '12px', overflow: 'hidden', bgcolor: fill }}>
+        <Skeleton
+          variant="rectangular"
+          animation="wave"
+          sx={{ width: '100%', height: '100%', transform: 'none', bgcolor: fill }}
+        />
+      </Box>
+      <Box sx={{ mt: 1, height: 18, borderRadius: '4px', overflow: 'hidden' }}>
+        <Skeleton variant="text" animation="wave" sx={{ width: '90%', transform: 'none', bgcolor: fill }} />
+      </Box>
+      <Box sx={{ mt: 0.5, height: 14, width: '55%', borderRadius: '4px', overflow: 'hidden' }}>
+        <Skeleton variant="text" animation="wave" sx={{ transform: 'none', bgcolor: fill }} />
+      </Box>
     </Box>
   );
 }

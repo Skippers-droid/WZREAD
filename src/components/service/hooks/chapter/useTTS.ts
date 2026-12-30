@@ -18,6 +18,7 @@ export interface TTSOptions {
   apiKey?: string;
   speed?: number;
   tone?: number;
+  resolveText?: (index: number, fallback: string) => string;
   // No customFields here: extra speech-API fields (tts_custom_fields)
   // are stored in settings and merged into the request by the `speech`
   // command in Rust, never passed through the frontend.
@@ -91,12 +92,12 @@ export function useTTS(options?: TTSOptions) {
 
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;
-    const filtered = texts.filter(t => t.trim().length > 0);
-    paragraphsRef.current = filtered;
+    const content = texts.map((text, index) => optionsRef.current?.resolveText?.(index, text) ?? text);
+    paragraphsRef.current = content;
     currentIndexRef.current = startIndex;
     isPausedRef.current = false;
 
-    if (filtered.length === 0) return;
+    if (!content.some((text) => text.trim().length > 0)) return;
 
     const mode = opts?.mode ?? 'one-by-one';
 
@@ -105,12 +106,16 @@ export function useTTS(options?: TTSOptions) {
       paused: false,
       progress: 0,
       currentParagraph: startIndex,
-      totalParagraphs: filtered.length,
+      totalParagraphs: content.length,
     });
 
     try {
       if (mode === 'whole') {
-        const wholeText = filtered.slice(startIndex).join('\n\n');
+        const wholeText = content.slice(startIndex).filter((text) => text.trim().length > 0).join('\n\n');
+        if (!wholeText) {
+          setState(prev => ({ ...prev, speaking: false, paused: false, progress: 100 }));
+          return;
+        }
         const { src, isObjectUrl } = await fetchAudioSrc(wholeText);
         objectUrlRef.current = isObjectUrl ? src : null;
         setState(prev => ({ ...prev, progress: 50 }));
@@ -120,18 +125,25 @@ export function useTTS(options?: TTSOptions) {
           if (objectUrlRef.current === src) objectUrlRef.current = null;
         }
       } else {
+        const nextAudio = (from: number) => {
+          for (let j = from; j < content.length; j += 1) {
+            if (content[j].trim().length > 0) return fetchAudioSrc(content[j]);
+          }
+          return null;
+        };
         let pending: Promise<{ src: string; isObjectUrl: boolean }> | null = null;
-        for (let i = startIndex; i < filtered.length; i++) {
+        for (let i = startIndex; i < content.length; i++) {
           if (signal.aborted || session !== sessionRef.current) break;
           currentIndexRef.current = i;
           setState(prev => ({
             ...prev,
             currentParagraph: i,
-            progress: (i / filtered.length) * 100,
+            progress: (i / content.length) * 100,
           }));
+          if (content[i].trim().length === 0) continue;
 
-          const fetched = pending ?? fetchAudioSrc(filtered[i]);
-          pending = i + 1 < filtered.length ? fetchAudioSrc(filtered[i + 1]) : null;
+          const fetched = pending ?? fetchAudioSrc(content[i]);
+          pending = nextAudio(i + 1);
           if (pending) void pending.catch(() => undefined);
 
           const { src, isObjectUrl } = await fetched;
@@ -165,35 +177,36 @@ export function useTTS(options?: TTSOptions) {
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;
 
-    const filtered = texts.filter(t => t.trim().length > 0);
-    paragraphsRef.current = filtered;
+    const content = texts.map((text, index) => optionsRef.current?.resolveText?.(index, text) ?? text);
+    paragraphsRef.current = content;
     currentIndexRef.current = startIndex;
     isPausedRef.current = false;
 
-    if (filtered.length === 0) return;
+    if (!content.some((text) => text.trim().length > 0)) return;
 
     setState({
       speaking: true,
       paused: false,
       progress: 0,
       currentParagraph: startIndex,
-      totalParagraphs: filtered.length,
+      totalParagraphs: content.length,
     });
 
     window.speechSynthesis.cancel();
 
     try {
-      for (let i = startIndex; i < filtered.length; i++) {
+      for (let i = startIndex; i < content.length; i++) {
         if (signal.aborted || session !== sessionRef.current) break;
         currentIndexRef.current = i;
         setState(prev => ({
           ...prev,
           currentParagraph: i,
-          progress: (i / filtered.length) * 100,
+          progress: (i / content.length) * 100,
         }));
+        if (content[i].trim().length === 0) continue;
 
         await new Promise<void>((resolve, reject) => {
-          const utterance = new SpeechSynthesisUtterance(filtered[i]);
+          const utterance = new SpeechSynthesisUtterance(content[i]);
           const opts = optionsRef.current;
           utterance.rate = Math.min(2, Math.max(0.5, opts?.speed ?? 1));
           utterance.pitch = Math.min(2, Math.max(0.5, 1 + ((Math.floor(opts?.tone ?? 0) % 6) - 2) * 0.15));
@@ -332,7 +345,7 @@ export function useNovelTTS(paragraphs: string[], isNovel: boolean, options?: TT
   useEffect(() => {
     if (!isNovel) return;
     if (!tts.state.speaking && !tts.state.paused) return;
-    novelTranslateEngine.setAnchor(tts.state.currentParagraph + 1);
+    novelTranslateEngine.setAnchor(tts.state.currentParagraph);
   }, [isNovel, tts.state.speaking, tts.state.paused, tts.state.currentParagraph]);
 
   return {

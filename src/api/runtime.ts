@@ -1,3 +1,5 @@
+import { getStoredAccount } from './account';
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -79,7 +81,8 @@ export function mediaUrl(src?: string | null): string {
   if (!src) return '';
   if (/^(https?:|data:|blob:)/i.test(src) || src.startsWith('theme:')) return src;
   const token = getDeviceToken();
-  const query = `path=${encodeURIComponent(src)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+  const session = getStoredAccount()?.session ?? null;
+  const query = `path=${encodeURIComponent(src)}${token ? `&token=${encodeURIComponent(token)}` : ''}${session ? `&session=${encodeURIComponent(session)}` : ''}`;
   return `/api/media?${query}`;
 }
 

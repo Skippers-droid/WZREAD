@@ -60,6 +60,7 @@ export interface ComicDisplaySettings {
   autoScroll: boolean;
   autoScrollSpeed: number;
   autoNextChapter: boolean;
+  preloadDepth: number;
   translateEnabled: boolean;
   translateApiUrl: string;
   translateApiKey: string;
@@ -76,6 +77,7 @@ export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
   autoScroll: false,
   autoScrollSpeed: 60,
   autoNextChapter: false,
+  preloadDepth: 3,
   translateEnabled: false,
   translateApiUrl: '',
   translateApiKey: '',
@@ -704,11 +706,12 @@ export function ReadingDrawer({
                 <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
                   Auto Translate
                 </Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, mb: 1 }}>
+                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary, flex: 1, minWidth: 0 }}>
                     Translate each paragraph automatically using the translation API. When Text-to-Speech is active, the next paragraphs are translated as each one finishes.
                   </Typography>
                   <Switch
+                    sx={{ mt: -0.5, flexShrink: 0 }}
                     checked={novelSettings?.translateEnabled ?? false}
                     onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateEnabled: e.target.checked })}
                   />
@@ -744,6 +747,7 @@ export function ReadingDrawer({
                       label="Translate from"
                       size="small"
                       fullWidth
+                      InputLabelProps={{ shrink: true }}
                       SelectProps={{ native: true }}
                       value={novelSettings?.translateFrom ?? ''}
                       onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateFrom: e.target.value })}
@@ -759,6 +763,7 @@ export function ReadingDrawer({
                       label="Translate to"
                       size="small"
                       fullWidth
+                      InputLabelProps={{ shrink: true }}
                       SelectProps={{ native: true }}
                       value={novelSettings?.translateTo ?? 'English'}
                       onChange={(e) => onNovelSettingsChange?.({ ...novelSettings!, translateTo: e.target.value })}
@@ -871,124 +876,23 @@ export function ReadingDrawer({
                   ))}
                 </Box>
 
-                <Divider sx={{ mt: 3, mb: 2 }} />
-                <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
-                  Auto Translate
+                <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 2, mb: 1 }}>
+                  Preload pages below: {comicDisplaySettings?.preloadDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.preloadDepth}
                 </Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-                  <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                    Detect and translate comic text in real time while scrolling
-                  </Typography>
-                  <Switch
-                    checked={comicDisplaySettings?.translateEnabled ?? false}
-                    onChange={(e) =>
-                      onComicDisplaySettingsChange?.({
-                        ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                        translateEnabled: e.target.checked,
-                      })
-                    }
-                  />
-                </Box>
-                {(comicDisplaySettings?.translateEnabled ?? false) && (
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                    <TextField
-                      label="API URL"
-                      size="small"
-                      fullWidth
-                      placeholder="https://api.openai.com/v1"
-                      value={comicDisplaySettings?.translateApiUrl ?? ''}
-                      onChange={(e) =>
-                        onComicDisplaySettingsChange?.({
-                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateApiUrl: e.target.value,
-                        })
-                      }
-                    />
-                    <TextField
-                      label="API Key"
-                      size="small"
-                      fullWidth
-                      type="password"
-                      value={comicDisplaySettings?.translateApiKey ?? ''}
-                      onChange={(e) =>
-                        onComicDisplaySettingsChange?.({
-                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateApiKey: e.target.value,
-                        })
-                      }
-                    />
-                    <TextField
-                      label="Model"
-                      size="small"
-                      fullWidth
-                      placeholder="gpt-4o-mini"
-                      value={comicDisplaySettings?.translateModel ?? ''}
-                      onChange={(e) =>
-                        onComicDisplaySettingsChange?.({
-                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateModel: e.target.value,
-                        })
-                      }
-                    />
-                    <TextField
-                      select
-                      label="Translate from"
-                      size="small"
-                      fullWidth
-                      SelectProps={{ native: true }}
-                      value={comicDisplaySettings?.translateFrom ?? ''}
-                      onChange={(e) =>
-                        onComicDisplaySettingsChange?.({
-                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateFrom: e.target.value,
-                        })
-                      }
-                    >
-                      {TRANSLATE_SOURCE_LANGUAGES.map((lang) => (
-                        <option key={lang.value} value={lang.value}>
-                          {lang.label}
-                        </option>
-                      ))}
-                    </TextField>
-                    <TextField
-                      select
-                      label="Translate to"
-                      size="small"
-                      fullWidth
-                      SelectProps={{ native: true }}
-                      value={comicDisplaySettings?.translateTo ?? 'English'}
-                      onChange={(e) =>
-                        onComicDisplaySettingsChange?.({
-                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateTo: e.target.value,
-                        })
-                      }
-                    >
-                      {TRANSLATE_TARGET_LANGUAGES.map((lang) => (
-                        <option key={lang} value={lang}>
-                          {lang}
-                        </option>
-                      ))}
-                    </TextField>
-                    <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
-                      Depth of text translate: {comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth}
-                    </Typography>
-                    <Slider
-                      value={comicDisplaySettings?.translateDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.translateDepth}
-                      onChange={(_, v) =>
-                        onComicDisplaySettingsChange?.({
-                          ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
-                          translateDepth: v as number,
-                        })
-                      }
-                      min={0}
-                      max={10}
-                      step={1}
-                      marks
-                      sx={{ width: '100%', color: theme.palette.text.secondary }}
-                    />
-                  </Box>
-                )}
+                <Slider
+                  value={comicDisplaySettings?.preloadDepth ?? DEFAULT_COMIC_DISPLAY_SETTINGS.preloadDepth}
+                  onChange={(_, v) =>
+                    onComicDisplaySettingsChange?.({
+                      ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                      preloadDepth: v as number,
+                    })
+                  }
+                  min={0}
+                  max={10}
+                  step={1}
+                  marks
+                  sx={{ width: '100%', color: theme.palette.text.secondary }}
+                />
 
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 2 }}>
                   <Box>

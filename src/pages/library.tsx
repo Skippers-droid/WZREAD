@@ -1,11 +1,14 @@
 import { Box, Typography, CssBaseline, Paper, Button, ToggleButton, ToggleButtonGroup, Skeleton, useTheme } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { ComicCard, fetchComicsWithTags, fetchLibraryComics, fetchTags, getReadingHistory } from '~/components';
-import { useState, useEffect, useMemo } from 'react';
+import { ComicCard, fetchLibraryComics, fetchTags, getReadingHistory, SearchModal } from '~/components';
+import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getCachedFeatured, setCachedFeatured } from '~/components/service/cache/idb';
+import { invoke } from '@tauri-apps/api/core';
+import { fetchAllSettings } from '~/components/service/hooks/settings/useSettings';
 import { MediaRow } from '~/components/ui/layout/home/MediaRow';
 import { ThemeSlot } from '~/components/ui/theme/ThemeSlot';
+
+type Category = 'comic' | 'novel' | 'anime';
 
 function historyCardItems(raw: any[]): { card: any; to: string }[] {
   const sorted = [...raw].sort((a, b) => {
@@ -57,23 +60,24 @@ function LibrarySkeletonCard() {
   );
 }
 
+const CATEGORY_LABEL: Record<Category, string> = {
+  comic: 'Comic',
+  novel: 'Novel',
+  anime: 'Anime',
+};
+
+const CATEGORY_PLURAL: Record<Category, string> = {
+  comic: 'comics',
+  novel: 'novels',
+  anime: 'anime',
+};
+
 export function Library() {
   const theme = useTheme();
   const navigate = useNavigate();
-  const [category, setCategory] = useState<'comic'|'novel'|'anime'>('comic');
+  const [category, setCategory] = useState<Category>('comic');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-
-  const {
-    data: comicsData,
-    isLoading: comicsLoading,
-    isError: comicsError,
-    refetch: refetchComics,
-  } = useQuery({
-    queryKey: ['comicsWithTags'],
-    queryFn: () => fetchComicsWithTags(),
-    staleTime: 10 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
-  });
+  const [searchSeed, setSearchSeed] = useState<{ query: string; kind: Category } | null>(null);
 
   const { data: tagsData } = useQuery({
     queryKey: ['tags'],
@@ -105,29 +109,31 @@ export function Library() {
     gcTime: 60 * 60 * 1000,
   });
 
-  const [featuredCache, setFeaturedCache] = useState<{ latest: any[]; trending: any[] } | null>(null);
+  const { data: settingsData } = useQuery({
+    queryKey: ['allSettings'],
+    queryFn: () => fetchAllSettings(),
+    staleTime: 60 * 1000,
+  });
+  const hideLatest =
+    settingsData?.hide_latest_comics === true || (settingsData?.hide_latest_comics as any) === 'true';
+  const hideTrending =
+    settingsData?.hide_trendings === true || (settingsData?.hide_trendings as any) === 'true';
 
-  useEffect(() => {
-    let active = true;
-    void getCachedFeatured().then((cached) => {
-      if (active && cached) setFeaturedCache(cached);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const latestQuery = useQuery({
+    queryKey: ['mangabakaFeed', category, 'latest'],
+    queryFn: () => invoke<any>('mangabaka_feed', { kind: category, section: 'latest', limit: 18 }),
+    staleTime: 5 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+    enabled: !hideLatest,
+  });
 
-  useEffect(() => {
-    if (!comicsData?.groups) return;
-    const latest = comicsData.groups['Latest'] ?? [];
-    const trending = comicsData.groups['Trending'] ?? [];
-    if (latest.length === 0 && trending.length === 0) return;
-    setFeaturedCache((prev) => {
-      if (prev && prev.latest === latest && prev.trending === trending) return prev;
-      return { latest, trending };
-    });
-    void setCachedFeatured({ latest, trending });
-  }, [comicsData]);
+  const trendingQuery = useQuery({
+    queryKey: ['mangabakaFeed', category, 'trending'],
+    queryFn: () => invoke<any>('mangabaka_feed', { kind: category, section: 'trending', limit: 18 }),
+    staleTime: 5 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+    enabled: !hideTrending,
+  });
 
   const userTags: string[] = tagsData?.map((t: any) => t.name) ?? [];
 
@@ -140,8 +146,8 @@ export function Library() {
     return type === category;
   };
 
-  const latestItems: any[] = (comicsData?.groups?.['Latest'] ?? featuredCache?.latest ?? []).filter(matchesCategory);
-  const trendingItems: any[] = (comicsData?.groups?.['Trending'] ?? featuredCache?.trending ?? []).filter(matchesCategory);
+  const latestItems: any[] = latestQuery.data?.items ?? [];
+  const trendingItems: any[] = trendingQuery.data?.items ?? [];
 
   const libTags: string[] = (libraryData?.tags ?? []).filter((t: string) => t !== 'Latest' && t !== 'Trending');
   const libGroups: Record<string, any[]> = libraryData?.groups ?? {};
@@ -167,6 +173,12 @@ export function Library() {
 
   const handleComicClick = (comic: any) => {
     navigate(`/details/${encodeURIComponent(comic.extension_id)}/${encodeURIComponent(comic.ext_id)}`);
+  };
+
+  const openCatalogSearch = (item: any) => {
+    const query = String(item?.title ?? '').trim();
+    if (!query) return;
+    setSearchSeed({ query, kind: category });
   };
 
   const renderEmpty = (title: string) => (
@@ -204,13 +216,13 @@ export function Library() {
             <Box
               sx={{
                 display: 'flex',
-                justifyContent: 'flex-start',
+                justifyContent: 'center',
                 alignItems: 'center',
-                gap: 2,
+                gap: 3,
                 mb: 1.5,
               }}
             >
-              {(['comic','novel','anime'] as const).map((cat) => (
+              {(['comic', 'novel', 'anime'] as const).map((cat) => (
                 <Button
                   key={cat}
                   variant="text"
@@ -220,57 +232,16 @@ export function Library() {
                     bgcolor: 'transparent',
                     fontSize: '1.5rem',
                     fontWeight: category === cat ? 700 : 400,
-                    textTransform: 'capitalize',
+                    textTransform: 'none',
                     p: 0,
                     minWidth: 0,
                     '&:hover': { bgcolor: 'transparent', color: theme.palette.text.primary },
                   }}
                 >
-                  {cat.charAt(0).toUpperCase() + cat.slice(1)}s
+                  {CATEGORY_LABEL[cat]}
                 </Button>
               ))}
             </Box>
-
-            {userTags.length > 0 && (
-              <ToggleButtonGroup
-                exclusive
-                value={selectedTag}
-                onChange={(_e, value) => setSelectedTag(value)}
-                sx={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 1,
-                  justifyContent: 'flex-start',
-                  '& .MuiToggleButtonGroup-grouped': {
-                    border: 'none',
-                    borderRadius: '16px !important',
-                    ml: '0 !important',
-                    px: 1.5,
-                    py: 0.25,
-                    fontSize: '0.875rem',
-                    textTransform: 'none',
-                    color: theme.palette.text.secondary,
-                    backgroundColor: 'transparent',
-                    '&:hover': {
-                      backgroundColor: 'transparent',
-                      color: theme.palette.text.primary,
-                    },
-                    '&.Mui-selected': {
-                      backgroundColor: 'transparent',
-                      color: theme.palette.text.primary,
-                      fontWeight: 600,
-                      '&:hover': { backgroundColor: 'transparent' },
-                    },
-                  },
-                }}
-              >
-                {userTags.map((tag) => (
-                  <ToggleButton key={tag} value={tag}>
-                    {tag}
-                  </ToggleButton>
-                ))}
-              </ToggleButtonGroup>
-            )}
 
             <ThemeSlot name="library.header" />
           </Box>
@@ -290,6 +261,28 @@ export function Library() {
             )}
           />
 
+          {!hideLatest ? (
+            <MediaRow
+              title={`Latest ${CATEGORY_PLURAL[category]}`}
+              items={latestItems}
+              loading={latestQuery.isLoading}
+              error={latestQuery.isError}
+              onRetry={() => void latestQuery.refetch()}
+              renderCard={(item) => <ComicCard comic={item} onClick={() => openCatalogSearch(item)} />}
+            />
+          ) : null}
+
+          {!hideTrending ? (
+            <MediaRow
+              title={`Trending ${CATEGORY_PLURAL[category]}`}
+              items={trendingItems}
+              loading={trendingQuery.isLoading}
+              error={trendingQuery.isError}
+              onRetry={() => void trendingQuery.refetch()}
+              renderCard={(item) => <ComicCard comic={item} onClick={() => openCatalogSearch(item)} />}
+            />
+          ) : null}
+
           {hasLibraryContent && (
             <Box sx={{ mb: 4, width: '100%', minWidth: 0 }}>
               <Typography
@@ -298,6 +291,53 @@ export function Library() {
               >
                 Your library
               </Typography>
+              {userTags.length > 0 && (
+                <ToggleButtonGroup
+                  exclusive
+                  value={selectedTag}
+                  onChange={(_e, value) => setSelectedTag(value)}
+                  sx={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'center',
+                    gap: 1,
+                    mb: 2,
+                    width: '100%',
+                    '& .MuiToggleButtonGroup-grouped': {
+                      border: `1px solid ${theme.palette.divider} !important`,
+                      borderRadius: '18px !important',
+                      ml: '0 !important',
+                      px: 2,
+                      py: 0.5,
+                      fontSize: '0.8rem',
+                      textTransform: 'none',
+                      color: theme.palette.text.secondary,
+                      backgroundColor: 'transparent',
+                      transition: 'border-color 150ms ease, color 150ms ease, background-color 150ms ease',
+                      '&:hover': {
+                        borderColor: `${theme.palette.primary.main}88 !important`,
+                        color: theme.palette.text.primary,
+                        backgroundColor: `${theme.palette.primary.main}0d`,
+                      },
+                      '&.Mui-selected': {
+                        backgroundColor: `${theme.palette.primary.main}1a`,
+                        borderColor: `${theme.palette.primary.main} !important`,
+                        color: theme.palette.text.primary,
+                        fontWeight: 600,
+                        '&:hover': {
+                          backgroundColor: `${theme.palette.primary.main}26`,
+                        },
+                      },
+                    },
+                  }}
+                >
+                  {userTags.map((tag) => (
+                    <ToggleButton key={tag} value={tag}>
+                      {tag}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+              )}
               {libraryLoading && !libraryData ? (
                 <Box
                   data-ui="library.grid"
@@ -362,29 +402,22 @@ export function Library() {
             </Box>
           )}
 
-          <MediaRow
-            title="Latest comics"
-            items={latestItems}
-            loading={comicsLoading}
-            error={comicsError}
-            onRetry={() => void refetchComics()}
-            renderCard={(item) => <ComicCard comic={item} onClick={() => handleComicClick(item)} />}
-          />
-
-          <MediaRow
-            title="Trending"
-            items={trendingItems}
-            loading={comicsLoading}
-            error={comicsError}
-            onRetry={() => void refetchComics()}
-            renderCard={(item) => <ComicCard comic={item} onClick={() => handleComicClick(item)} />}
-          />
-
-          {!hasLibraryContent && !comicsLoading && !comicsError && latestItems.length === 0 && trendingItems.length === 0 && (
-            renderEmpty(`No ${category}s yet`)
-          )}
+          {!hasLibraryContent &&
+            !latestQuery.isLoading &&
+            !trendingQuery.isLoading &&
+            !latestQuery.isError &&
+            !trendingQuery.isError &&
+            (hideLatest || latestItems.length === 0) &&
+            (hideTrending || trendingItems.length === 0) &&
+            renderEmpty(`No ${CATEGORY_PLURAL[category]} yet`)}
         </Box>
       </Box>
+      <SearchModal
+        open={searchSeed !== null}
+        initialQuery={searchSeed?.query}
+        initialKind={searchSeed?.kind}
+        onClose={() => setSearchSeed(null)}
+      />
     </>
   );
 }

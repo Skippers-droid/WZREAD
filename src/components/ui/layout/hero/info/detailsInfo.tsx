@@ -122,11 +122,6 @@ export function DetailsInfo({
     setDownloadAnchor(null);
   };
 
-  const enterSelection = (chapter: any) => {
-    setSelectionMode(true);
-    setSelectedChapterIds(new Set([chapterKeyOf(chapter)]));
-  };
-
   const handleToggleSelect = (chapter: any) => {
     const key = chapterKeyOf(chapter);
     setSelectedChapterIds((prev) => {
@@ -288,7 +283,7 @@ export function DetailsInfo({
 
   const handleContextMenu = (event: React.MouseEvent, chapter: any) => {
     event.preventDefault();
-    setContextMenu(null);
+    event.stopPropagation();
     const chapterId = String(chapter.id || chapter.number);
     setContextMenu({
       mouseX: event.clientX,
@@ -316,8 +311,22 @@ export function DetailsInfo({
     setSnackbar({ ...snackbar, open: false });
   };
 
-  const handleTouchStart = (chapter: any) => {
-    const timer = window.setTimeout(() => enterSelection(chapter), 500);
+  const handleTouchStart = (chapter: any, event?: React.TouchEvent) => {
+    if (longPressTimer !== null) window.clearTimeout(longPressTimer);
+    const touch = event?.touches?.[0];
+    const x = touch?.clientX ?? window.innerWidth / 2;
+    const y = touch?.clientY ?? window.innerHeight / 2;
+    const chapterId = String(chapter.id || chapter.number);
+    const timer = window.setTimeout(() => {
+      setLongPressTimer(null);
+      setContextMenu({
+        mouseX: x,
+        mouseY: y,
+        chapter,
+        chapterId,
+        isRead: chapter.read || false,
+      });
+    }, 500);
     setLongPressTimer(timer);
   };
 
@@ -327,6 +336,20 @@ export function DetailsInfo({
       setLongPressTimer(null);
     }
   };
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-chapter-seq]')) return;
+      if (target.closest('[role="menu"]')) return;
+      if (target.closest('[role="menuitem"]')) return;
+      setContextMenu(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, [contextMenu]);
 
   const formatTimeAgo = (dateString: string): string => {
     if (!dateString) return '';

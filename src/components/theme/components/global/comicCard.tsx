@@ -38,6 +38,12 @@ export function ComicCard({ comic, onClick, subtitle }: ComicCardProps) {
         flexDirection: 'column',
         cursor: 'pointer',
         outline: 'none',
+        transition: 'transform 180ms ease',
+        '&:hover': { transform: 'translateY(-4px)' },
+        '&:hover .comic-cover': {
+          transform: 'scale(1.025)',
+          boxShadow: '0 14px 28px rgba(0,0,0,0.28)',
+        },
       }}
     >
       <Box
@@ -48,7 +54,7 @@ export function ComicCard({ comic, onClick, subtitle }: ComicCardProps) {
           borderRadius: '12px',
           overflow: 'hidden',
           bgcolor: 'action.hover',
-          transition: 'transform 160ms ease, box-shadow 160ms ease',
+          transition: 'transform 180ms ease, box-shadow 180ms ease',
         }}
       >
         <CoverImage src={comic.cover} title={comic.title} height="100%" radius={0} />

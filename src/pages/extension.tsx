@@ -14,6 +14,7 @@ import {
   useTheme,
   Button,
   Pagination,
+  Avatar,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import WhatshotIcon from '@mui/icons-material/Whatshot';
@@ -126,46 +127,36 @@ export function ExtensionPage() {
             boxShadow: '0 8px 32px rgba(0,0,0,0.2)',
           }}
         >
-          {extensionInfo.cover ? (
-            <Box
-              component="img"
-              src={extensionInfo.cover}
-              referrerPolicy="no-referrer"
-              alt={extensionInfo.name}
-              sx={{
-                width: 120,
-                height: 120,
-                borderRadius: 2,
-                objectFit: 'cover',
-                flexShrink: 0,
-                border: `1px solid ${theme.palette.divider}`,
-                boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-              }}
-            />
-          ) : (
-            <Box
-              sx={{
-                width: 120,
-                height: 120,
-                borderRadius: 2,
-                bgcolor: `${theme.palette.primary.main}1a`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                border: `1px solid ${theme.palette.divider}`,
-              }}
-            >
-              <Typography variant="h2" sx={{ color: `${theme.palette.primary.main}80` }}>
-                {extensionInfo.name.charAt(0).toUpperCase()}
-              </Typography>
-            </Box>
-          )}
+          <Avatar
+            src={extensionInfo.cover || undefined}
+            alt={extensionInfo.name}
+            variant="rounded"
+            imgProps={{ referrerPolicy: 'no-referrer', loading: 'lazy', decoding: 'async' }}
+            sx={{
+              width: 120,
+              height: 120,
+              borderRadius: 2,
+              flexShrink: 0,
+              bgcolor: `${theme.palette.primary.main}1a`,
+              color: theme.palette.primary.main,
+              border: `1px solid ${theme.palette.divider}`,
+              boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+              fontSize: '3rem',
+              '& img': { objectFit: 'cover' },
+            }}
+          >
+            {extensionInfo.name?.charAt(0)?.toUpperCase()}
+          </Avatar>
 
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="h4" sx={{ color: theme.palette.text.primary, fontWeight: 'bold', mb: 1, fontSize: { xs: '1.5rem', sm: '2rem', md: '2.5rem' }, overflowWrap: 'break-word', wordBreak: 'break-word' }}>
-              {extensionInfo.name}
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
+              <Typography variant="h4" sx={{ color: theme.palette.text.primary, fontWeight: 'bold', fontSize: { xs: '1.5rem', sm: '2rem', md: '2.5rem' }, overflowWrap: 'break-word', wordBreak: 'break-word' }}>
+                {extensionInfo.name}
+              </Typography>
+              <Typography variant="subtitle1" sx={{ color: theme.palette.text.secondary, textTransform: 'lowercase', fontSize: { xs: '0.85rem', sm: '0.95rem' } }}>
+                {extensionKind}
+              </Typography>
+            </Box>
             {extensionInfo.description && (
               <Typography variant="body1" sx={{ color: theme.palette.text.secondary, mb: 2 }}>
                 {extensionInfo.description}
@@ -187,26 +178,6 @@ export function ExtensionPage() {
                   sx={{
                     bgcolor: theme.palette.action.hover,
                     color: theme.palette.text.secondary,
-                  }}
-                />
-              )}
-              {extensionInfo.isActive && (
-                <Chip
-                  label="Active"
-                  size="small"
-                  sx={{
-                    bgcolor: `${theme.palette.primary.main}33`,
-                    color: theme.palette.primary.main,
-                  }}
-                />
-              )}
-              {extensionKind !== 'comic' && (
-                <Chip
-                  label={extensionKind.charAt(0).toUpperCase() + extensionKind.slice(1)}
-                  size="small"
-                  sx={{
-                    bgcolor: `${theme.palette.secondary.main}33`,
-                    color: theme.palette.secondary.main,
                   }}
                 />
               )}

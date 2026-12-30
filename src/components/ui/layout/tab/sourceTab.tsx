@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { fetchSources } from '~/components'
+import { fetchAllExtensions, fetchSources } from '~/components'
 import {
   Box,
   Paper,
@@ -13,8 +13,6 @@ import {
   Button,
   useTheme,
 } from '@mui/material'
-import CheckCircleIcon from '@mui/icons-material/CheckCircle'
-import CircleIcon from '@mui/icons-material/Circle'
 import ExtensionIcon from '@mui/icons-material/Extension'
 
 export function SourcesTab() {
@@ -22,30 +20,63 @@ export function SourcesTab() {
   const navigate = useNavigate()
   const location = useLocation()
   const [sources, setSources] = useState<any[]>([])
+  const [catalog, setCatalog] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [catalogLoading, setCatalogLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const loadSources = async () => {
-    try {
-      setIsLoading(true)
-      const data = await fetchSources()
-      setSources(data)
-      setError(null)
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
   useEffect(() => {
-    loadSources()
+    let active = true
+    const load = async () => {
+      try {
+        setIsLoading(true)
+        const data = await fetchSources()
+        if (!active) return
+        setSources(data)
+        setError(null)
+      } catch (err) {
+        if (active) setError((err as Error).message)
+      } finally {
+        if (active) setIsLoading(false)
+      }
+      try {
+        setCatalogLoading(true)
+        const all = await fetchAllExtensions(100)
+        if (!active) return
+        setCatalog(all.extensions ?? [])
+      } catch {
+        if (active) setCatalog([])
+      } finally {
+        if (active) setCatalogLoading(false)
+      }
+    }
+    load()
+    return () => {
+      active = false
+    }
   }, [location.pathname])
+
+  const mergedSources = sources.map((source) => {
+    const link = String(source.source_link ?? '')
+    if (link.startsWith('lnreader:') || link.startsWith('aidoku:')) {
+      const entries = catalog
+        .filter((ext: any) => ext.source_id === source.id)
+        .map((ext: any) => ({
+          id: ext.id,
+          name: ext.name,
+          kind: ext.kind,
+          cover: ext.cover,
+          is_active: Boolean(ext.is_loaded || ext.is_active || ext.download_status === 'completed'),
+        }))
+      return { ...source, extensions: entries }
+    }
+    return source
+  })
 
   const getActiveExtensions = (source: any) => {
     if (Array.isArray(source.extensions)) {
       return source.extensions
-        .filter((e: any) => e.is_active)
+        .filter((e: any) => e.is_active || e.is_loaded || e.download_status === 'completed')
         .map((e: any) => e.id)
     }
     if (!source.loaded_extension_ids || !source.loaded_extensions_active) {
@@ -73,8 +104,16 @@ export function SourcesTab() {
     return index !== -1 ? names[index] : extensionId
   }
 
+  const getExtensionKind = (source: any, extensionId: string) => {
+    if (Array.isArray(source.extensions)) {
+      const found = source.extensions.find((e: any) => e.id === extensionId)
+      if (found?.kind) return String(found.kind)
+    }
+    return ''
+  }
+
   const handleExtensionClick = (extensionId: string) => {
-    navigate(`/extension/${extensionId}`)
+    navigate(`/extension/${encodeURIComponent(extensionId)}`)
   }
 
   if (isLoading) {
@@ -93,13 +132,13 @@ export function SourcesTab() {
     )
   }
 
-  if (!sources || sources.length === 0) {
+  if (!mergedSources || mergedSources.length === 0) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: 400 }}>
         <Typography variant="body1" sx={{ color: theme.palette.text.secondary, mb: 1 }}>
           No sources configured
         </Typography>
-        <Typography variant="body2" sx={{ color: theme.palette.text.disabled, mb: 2 }}>
+        <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: 2 }}>
           Add a source in Settings to get started
         </Typography>
         <Button
@@ -114,10 +153,24 @@ export function SourcesTab() {
     )
   }
 
-  const hasAnyActiveExtensions = sources.some(
+  const waitingForExternal = mergedSources.some(
+    (source: any) =>
+      source.is_active &&
+      String(source.source_link ?? '').match(/^(lnreader:|aidoku:)/) &&
+      catalogLoading,
+  )
+  if (waitingForExternal) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 400 }}>
+        <CircularProgress sx={{ color: theme.palette.primary.main }} />
+      </Box>
+    )
+  }
+
+  const hasAnyActiveExtensions = mergedSources.some(
     (source: any) => source.is_active === true && getActiveExtensions(source).length > 0,
   )
-  const hasActiveSource = sources.some((source: any) => source.is_active === true)
+  const hasActiveSource = mergedSources.some((source: any) => source.is_active === true)
 
   if (!hasAnyActiveExtensions) {
     return (
@@ -125,7 +178,7 @@ export function SourcesTab() {
         <Typography variant="body1" sx={{ color: theme.palette.text.secondary, mb: 1 }}>
           {hasActiveSource ? 'No active extensions found' : 'No active source'}
         </Typography>
-        <Typography variant="body2" sx={{ color: theme.palette.text.disabled }}>
+        <Typography variant="body2" sx={{ color: theme.palette.text.secondary }}>
           {hasActiveSource ? 'Activate extensions in the Extensions tab' : 'Activate a source in Settings'}
         </Typography>
       </Box>
@@ -134,14 +187,12 @@ export function SourcesTab() {
 
   return (
     <Box>
-      {sources.map((source: any) => {
+      {mergedSources.map((source: any) => {
         const activeExtensionIds = getActiveExtensions(source)
         const isActive = source.is_active === true
-        
-        if (!isActive) {
+        if (!isActive || activeExtensionIds.length === 0) {
           return null
         }
-
         return (
           <Paper
             key={source.id}
@@ -149,7 +200,7 @@ export function SourcesTab() {
             sx={{
               mb: 3,
               borderRadius: 2,
-              border: `1px solid ${isActive ? `${theme.palette.primary.main}33` : (theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)')}`,
+              border: `1px solid ${theme.palette.divider}`,
               overflow: 'hidden',
             }}
           >
@@ -159,51 +210,58 @@ export function SourcesTab() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                borderBottom: `1px solid ${isActive ? `${theme.palette.primary.main}33` : theme.palette.divider}`,
+                borderBottom: `1px solid ${theme.palette.divider}`,
               }}
             >
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                {isActive ? (
-                  <CheckCircleIcon sx={{ color: theme.palette.primary.main, fontSize: 20 }} />
-                ) : (
-                  <CircleIcon sx={{ color: theme.palette.text.disabled, fontSize: 16 }} />
-                )}
-                <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold' }}>
-                  {source.source_name}
-                </Typography>
-              </Box>
+              <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold' }}>
+                {source.source_name}
+              </Typography>
             </Box>
-
             <Box sx={{ p: 2 }}>
               <Grid container spacing={2}>
                 {activeExtensionIds.map((extensionId: string) => {
                   const extensionName = getExtensionName(source, extensionId)
+                  const kind = getExtensionKind(source, extensionId)
                   return (
                     <Grid item xs={12} sm={6} md={4} lg={3} key={extensionId}>
                       <Card
                         sx={{
                           borderRadius: 2,
-                          border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'}`,
-                          transition: 'all 0.2s ease',
+                          border: `1px solid ${theme.palette.divider}`,
+                          transition: 'transform 180ms ease, box-shadow 180ms ease',
                           cursor: 'pointer',
                           '&:hover': {
-                            transform: 'translateY(-4px)',
-                            boxShadow: theme.customShadows?.lg || '0 8px 24px rgba(0,0,0,0.3)',
-                            borderColor: `${theme.palette.primary.main}66`,
+                            transform: 'translateY(-3px)',
+                            boxShadow: theme.customShadows?.lg || '0 8px 24px rgba(0,0,0,0.25)',
                           },
                         }}
                         onClick={() => handleExtensionClick(extensionId)}
                       >
                         <CardActionArea sx={{ p: 2 }}>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <ExtensionIcon sx={{ color: theme.palette.primary.main, fontSize: 28 }} />
-                            <Box>
-                              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 500 }}>
-                                {extensionName}
-                              </Typography>
-                              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
-                                Active
-                              </Typography>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
+                            <ExtensionIcon sx={{ color: theme.palette.text.secondary, fontSize: 28 }} />
+                            <Box sx={{ minWidth: 0 }}>
+                              <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, minWidth: 0 }}>
+                                <Typography
+                                  variant="body1"
+                                  noWrap
+                                  sx={{ color: theme.palette.text.primary, fontWeight: 500 }}
+                                >
+                                  {extensionName}
+                                </Typography>
+                                {kind && (
+                                  <Typography
+                                    variant="caption"
+                                    sx={{
+                                      color: theme.palette.text.secondary,
+                                      textTransform: 'lowercase',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {kind}
+                                  </Typography>
+                                )}
+                              </Box>
                             </Box>
                           </Box>
                         </CardActionArea>

@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Box, IconButton, Tooltip } from '@mui/material';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MenuIcon from '@mui/icons-material/Menu';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import PauseIcon from '@mui/icons-material/Pause';
 import StopIcon from '@mui/icons-material/Stop';
 import TranslateIcon from '@mui/icons-material/Translate';
@@ -95,6 +97,24 @@ export function ChapterControls(props: ChapterControlsProps) {
   } = props;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const handler = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', handler);
+    handler();
+    return () => document.removeEventListener('fullscreenchange', handler);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {}
+  };
 
   const handleTtsToggleClick = () => {
     if (ttsSpeaking && !ttsPaused) {
@@ -151,7 +171,7 @@ export function ChapterControls(props: ChapterControlsProps) {
           </IconButton>
         </Tooltip>
 
-        {(() => {
+        {isNovel && (() => {
           const active = Boolean(translateActive);
           const handleTranslateToggle = () => {
             onTranslateToggle?.();
@@ -192,6 +212,12 @@ export function ChapterControls(props: ChapterControlsProps) {
             )}
           </>
         )}
+
+        <Tooltip title={isFullscreen ? 'Exit full screen' : 'Full screen'} placement="left">
+          <IconButton onClick={() => void toggleFullscreen()} sx={btnSx}>
+            {isFullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
+          </IconButton>
+        </Tooltip>
 
         <Tooltip title="Reading settings" placement="left">
           <IconButton onClick={() => setDrawerOpen(true)} sx={btnSx}>

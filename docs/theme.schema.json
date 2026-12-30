@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wzread.local/schemas/theme.schema.json",
+  "title": "WZRead theme.json",
+  "type": "object",
+  "required": ["name", "folder"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "folder": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9._-]+$" },
+    "description": { "type": "string" },
+    "dark_mode": { "type": "boolean" },
+    "level": { "type": "string", "enum": ["basic", "custom", "high"] },
+    "style": { "type": "string" },
+    "custom": { "type": "boolean" },
+    "colors": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "typography": {
+      "type": "object",
+      "properties": {
+        "font_family": { "type": "string" },
+        "heading_font": { "type": "string" },
+        "font_size": { "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "shadows": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "components": { "type": "object", "additionalProperties": true },
+    "frames": {
+      "type": "array",
+      "maxItems": 0,
+      "description": "Unsupported; frames and JavaScript are ignored."
+    },
+    "overrides": { "type": "object", "additionalProperties": true }
+  },
+  "additionalProperties": true
+}

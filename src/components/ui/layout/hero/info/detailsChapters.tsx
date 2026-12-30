@@ -9,10 +9,7 @@ import {
   ListItem,
   ListItemText,
   ListItemButton,
-  IconButton,
 } from '@mui/material';
-import BookmarkIcon from '@mui/icons-material/Bookmark';
-import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
 import { ChapterDownloadButton } from './chapterDownloadButton';
 
 export interface DetailsChaptersProps {
@@ -32,7 +29,7 @@ export interface DetailsChaptersProps {
   sortOrder: 'newest' | 'oldest';
   toggleSort: () => void;
   onContextMenu?: (event: React.MouseEvent, chapter: any) => void;
-  onTouchStart?: (chapter: any) => void;
+  onTouchStart?: (chapter: any, event?: React.TouchEvent) => void;
   onTouchEnd?: () => void;
   formatTimeAgo: (dateString: string) => string;
   selectionMode?: boolean;
@@ -65,8 +62,6 @@ const ChapterRow = memo(
     isRead,
     isSelected,
     selectionMode,
-    hideFavorite,
-    isInLibrary,
     isDownloaded,
     formatTimeAgo,
     handlersRef,
@@ -83,11 +78,9 @@ const ChapterRow = memo(
         onContextMenu={(e) => {
           if (!selectionMode) h().onContextMenu?.(e, chapter);
         }}
-        onTouchStart={() => h().onTouchStart?.(chapter)}
+        onTouchStart={(event) => h().onTouchStart?.(chapter, event)}
         onTouchEnd={() => h().onTouchEnd?.()}
         onTouchMove={() => h().onTouchEnd?.()}
-        onMouseDown={() => h().onTouchStart?.(chapter)}
-        onMouseUp={() => h().onTouchEnd?.()}
         onMouseLeave={() => h().onTouchEnd?.()}
         sx={{
           mb: 1,
@@ -113,24 +106,6 @@ const ChapterRow = memo(
           disablePadding
           secondaryAction={
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-              {!hideFavorite && (
-                <IconButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (isInLibrary) h().onRemoveFromLibrary?.();
-                    else h().onAddClick?.(e as any);
-                  }}
-                  sx={{ color: isInLibrary ? 'success.main' : 'text.secondary' }}
-                  title={isInLibrary ? 'Remove from Library' : 'Add to Library'}
-                >
-                  {isInLibrary ? (
-                    <BookmarkIcon fontSize="small" />
-                  ) : (
-                    <BookmarkBorderIcon fontSize="small" />
-                  )}
-                </IconButton>
-              )}
               <ChapterDownloadButton
                 chapter={chapter}
                 extensionId={extensionId}

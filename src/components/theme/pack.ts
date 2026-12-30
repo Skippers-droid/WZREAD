@@ -4,6 +4,10 @@ import type { Theme, ThemeFrame, ThemeLevel } from '~/components/types/api';
 export const STYLE_ELEMENT_ID = 'theme-pack';
 
 const PACK_ORIGIN = (() => {
+  const tauriRuntime =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+  if (!tauriRuntime) return '';
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   return /Windows|Android/i.test(ua) ? 'http://theme.localhost' : 'theme://localhost';
 })();
@@ -21,7 +25,9 @@ export function isPackTheme(theme?: Theme | null): boolean {
 }
 
 export function themePackBase(theme: Theme): string {
-  return `${PACK_ORIGIN}/${encodeURIComponent(theme.folder)}/`;
+  const folder = encodeURIComponent(theme.folder);
+  if (!PACK_ORIGIN) return `/theme/${folder}/`;
+  return `${PACK_ORIGIN}/${folder}/`;
 }
 
 export function themeFrameUrl(theme: Theme, frame: ThemeFrame): string {

@@ -1,5 +1,6 @@
 import { socket } from './socket';
 import { isTauriRuntime, rawTauriInvoke } from './runtime';
+import { getStoredAccount } from './account';
 
 function isTransportMiss(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
@@ -14,6 +15,9 @@ function isTransportMiss(err: unknown): boolean {
 
 export async function invoke<T = any>(command: string, args?: Record<string, any>): Promise<T> {
   const payload = args ?? {};
+  const session = getStoredAccount()?.session;
+  const withSession = (value: Record<string, any>) =>
+    session && !value.session ? { ...value, session } : value;
 
   if (command === 'events') {
     try {
@@ -21,7 +25,7 @@ export async function invoke<T = any>(command: string, args?: Record<string, any
       return (result ?? null) as T;
     } catch (err) {
       if (isTauriRuntime() && isTransportMiss(err)) {
-        return rawTauriInvoke<T>('events', payload);
+        return rawTauriInvoke<T>('events', withSession(payload));
       }
       throw err;
     }
@@ -32,7 +36,7 @@ export async function invoke<T = any>(command: string, args?: Record<string, any
     return (result ?? null) as T;
   } catch (err) {
     if (isTauriRuntime() && isTransportMiss(err)) {
-      return rawTauriInvoke<T>(command, payload);
+      return rawTauriInvoke<T>(command, withSession(payload));
     }
     throw err;
   }
@@ -68,7 +72,8 @@ export class Resource {
 export function convertFileSrc(filePath: string): string {
   if (!isTauriRuntime()) {
     const token = typeof localStorage !== 'undefined' ? localStorage.getItem('wzreadDeviceToken') : null;
-    const query = `path=${encodeURIComponent(filePath)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+    const session = getStoredAccount()?.session;
+    const query = `path=${encodeURIComponent(filePath)}${token ? `&token=${encodeURIComponent(token)}` : ''}${session ? `&session=${encodeURIComponent(session)}` : ''}`;
     return `/api/media?${query}`;
   }
   const internals = (window as any).__TAURI_INTERNALS__;

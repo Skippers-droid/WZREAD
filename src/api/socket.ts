@@ -1,4 +1,4 @@
-import { isTauriRuntime, rawTauriInvoke } from './runtime';
+import { getDeviceToken, isTauriRuntime, pairDevice, rawTauriInvoke } from './runtime';
 import { getStoredAccount } from './account';
 
 export interface ServerFrame {
@@ -49,8 +49,33 @@ class WsClient {
         return this.serverInfo;
       }
       const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-                this.serverInfo = { url: `${scheme}://${window.location.host}/ws`, token: '' };
-                return this.serverInfo;
+      let token = getDeviceToken();
+      if (!token) {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          const code = params.get('pair');
+          if (code) {
+            const paired = await pairDevice(code, 'Browser');
+            if (paired.ok && paired.token) {
+              token = paired.token;
+              params.delete('pair');
+              const query = params.toString();
+              window.history.replaceState(
+                {},
+                '',
+                `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+              );
+            }
+          }
+        } catch {
+          token = null;
+        }
+      }
+      this.serverInfo = {
+        url: `${scheme}://${window.location.host}/ws`,
+        token: token ?? '',
+      };
+      return this.serverInfo;
     }
 
   private async connect(): Promise<WebSocket | null> {
@@ -112,17 +137,15 @@ class WsClient {
                                   return null;
                                 }
         this.ws = ws;
-                if (!isTauriRuntime()) {
-                  const account = getStoredAccount();
-                  if (account?.session) {
-                    ws.send(
-                      JSON.stringify({
-                        id: `account-auth-${this.seq++}`,
-                        type: 'account.auth',
-                        payload: { token: account.session },
-                      }),
-                    );
-                  }
+                const account = getStoredAccount();
+                if (account?.session) {
+                  ws.send(
+                    JSON.stringify({
+                      id: `account-auth-${this.seq++}`,
+                      type: 'account.auth',
+                      payload: { token: account.session },
+                    }),
+                  );
                 }
                 return ws;
       } catch {
@@ -187,9 +210,11 @@ class WsClient {
   private async tauriFallback(type: string, payload: any): Promise<any | undefined> {
       if (!isTauriRuntime()) return undefined;
       try {
-        if (type === 'events') return await rawTauriInvoke('events', payload ?? {});
-        if (type === 'settings.get') return await rawTauriInvoke('get_setting', payload ?? {});
-        if (type === 'settings.set') return await rawTauriInvoke('set_setting', payload ?? {});
+        const session = getStoredAccount()?.session;
+        const withSession = (args: any) => (session && !args?.session ? { ...args, session } : args);
+        if (type === 'events') return await rawTauriInvoke('events', withSession(payload ?? {}));
+        if (type === 'settings.get') return await rawTauriInvoke('get_setting', withSession(payload ?? {}));
+        if (type === 'settings.set') return await rawTauriInvoke('set_setting', withSession(payload ?? {}));
         if (
           type === 'chapter.download' ||
           type === 'chapter.downloads' ||
@@ -197,7 +222,7 @@ class WsClient {
           type === 'reading_history' ||
           type === 'tracked.comics'
         ) {
-          return await rawTauriInvoke('events', { operation: type, payload: payload ?? {} });
+          return await rawTauriInvoke('events', withSession({ operation: type, payload: payload ?? {} }));
         }
       } catch {}
       return undefined;

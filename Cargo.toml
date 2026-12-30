@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/extension"]
+members = ["src-tauri", "crates/wzsource", "crates/wzread-core", "crates/server"]
 
 [profile.release]
 lto = "thin"

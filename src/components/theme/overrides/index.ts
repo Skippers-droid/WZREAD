@@ -186,5 +186,38 @@ export const createCustomTheme = (
     baseTheme = applyCustomShadows(baseTheme, themeOverrides.shadows)
   }
 
+  publishThemeVariables(baseTheme)
+
   return baseTheme
+}
+
+export function publishThemeVariables(theme: any): void {
+  if (typeof document === 'undefined' || !theme) return;
+  const palette = theme.palette || {};
+  const radius = theme.shape?.borderRadius;
+  const entries: Record<string, unknown> = {
+    '--wz-primary': palette.primary?.main,
+    '--wz-primary-light': palette.primary?.light,
+    '--wz-primary-dark': palette.primary?.dark,
+    '--wz-secondary': palette.secondary?.main,
+    '--wz-error': palette.error?.main,
+    '--wz-warning': palette.warning?.main,
+    '--wz-info': palette.info?.main,
+    '--wz-success': palette.success?.main,
+    '--wz-background': palette.background?.default,
+    '--wz-surface': palette.background?.paper,
+    '--wz-text': palette.text?.primary,
+    '--wz-text-secondary': palette.text?.secondary,
+    '--wz-text-disabled': palette.text?.disabled,
+    '--wz-divider': palette.divider,
+    '--wz-font-family': theme.typography?.fontFamily,
+    '--wz-heading-font-family':
+      theme.typography?.h1?.fontFamily || theme.typography?.fontFamily,
+    '--wz-radius': typeof radius === 'number' ? `${radius}px` : radius,
+    '--wz-spacing': '8px',
+  };
+  const style = document.documentElement.style;
+  for (const [key, value] of Object.entries(entries)) {
+    if (typeof value === 'string' && value) style.setProperty(key, value);
+  }
 }

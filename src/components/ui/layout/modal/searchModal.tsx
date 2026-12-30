@@ -27,11 +27,14 @@ import CloseIcon from '@mui/icons-material/Close'
 import FilterListIcon from '@mui/icons-material/FilterList'
 import AllInclusiveIcon from '@mui/icons-material/AllInclusive'
 import HistoryIcon from '@mui/icons-material/History'
+import { invoke } from '@tauri-apps/api/core'
 import { onExtensionSearchProgress, startExtensionSearch, fetchSourceExtensions } from '~/components'
 
 interface SearchModalProps {
   open: boolean
   onClose: () => void
+  initialQuery?: string
+  initialKind?: ExtensionKind
 }
 
 type FilterType = 'all' | 'name'
@@ -47,12 +50,15 @@ interface SearchResult {
   extensionId?: string
 }
 
-export function SearchModal({ open, onClose }: SearchModalProps) {
+export function SearchModal({ open, onClose, initialQuery, initialKind }: SearchModalProps) {
   const theme = useTheme()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [results, setResults] = useState<Record<string, SearchResult>>({})
+  const [mbResults, setMbResults] = useState<any[]>([])
+  const [mbLoading, setMbLoading] = useState(false)
+  const [mbError, setMbError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hasSearched, setHasSearched] = useState(false)
   const [filterType, setFilterType] = useState<FilterType>('all')
@@ -69,10 +75,7 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
     }
   })
 
-  const handleSearch = useCallback(async (kindOverride?: ExtensionKind) => {
-    if (!query.trim()) return
-    const searchKind = kindOverride ?? kindFilter
-
+  const runExtensionSearch = useCallback(async (searchText: string, searchKind: ExtensionKind) => {
     activeUnlistenRef.current?.()
     activeUnlistenRef.current = null
     activeSearchIdRef.current = null
@@ -80,11 +83,6 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
     setIsLoading(true)
     setError(null)
     setResults({})
-    setHasSearched(true)
-
-    const newHistory = [query, ...searchHistory.filter(h => h !== query)].slice(0, 10)
-    setSearchHistory(newHistory)
-    localStorage.setItem('searchHistory', JSON.stringify(newHistory))
 
     try {
       const unlisten = await onExtensionSearchProgress((progress) => {
@@ -92,7 +90,7 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
         if (extensionKinds && extensionKinds.get(String(progress.extension_id).toLowerCase()) !== searchKind) return
         let data = Array.isArray(progress.data) ? progress.data : []
         if (filterType === 'name') {
-          const searchLower = query.toLowerCase()
+          const searchLower = searchText.toLowerCase()
           data = data.filter((item: any) => (item.title || '').toLowerCase().includes(searchLower))
         }
         setResults(prev => ({
@@ -115,12 +113,43 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
         activeSearchIdRef.current = null
       })
       activeUnlistenRef.current = unlisten
-      activeSearchIdRef.current = await startExtensionSearch('all', 'search', query, undefined, searchKind)
+      activeSearchIdRef.current = await startExtensionSearch('all', 'search', searchText, undefined, searchKind)
     } catch (err) {
       setError((err as Error).message || String(err))
       setIsLoading(false)
     }
-  }, [query, filterType, searchHistory, kindFilter, extensionKinds])
+  }, [filterType, extensionKinds])
+
+  const handleSearch = useCallback(async (kindOverride?: ExtensionKind, queryOverride?: string) => {
+    const searchText = (queryOverride ?? query).trim()
+    if (!searchText) return
+    const searchKind = kindOverride ?? kindFilter
+
+    setHasSearched(true)
+    const newHistory = [searchText, ...searchHistory.filter(h => h !== searchText)].slice(0, 10)
+    setSearchHistory(newHistory)
+    localStorage.setItem('searchHistory', JSON.stringify(newHistory))
+
+    setMbResults([])
+    setMbError(null)
+    setMbLoading(true)
+
+    void runExtensionSearch(searchText, searchKind)
+
+    try {
+      const response = await invoke<any>('mangabaka_search', {
+        query: searchText,
+        kind: searchKind,
+        limit: 20,
+      })
+      const items = Array.isArray(response?.items) ? response.items : []
+      setMbResults(items)
+    } catch (err) {
+      setMbError((err as Error).message || String(err))
+    } finally {
+      setMbLoading(false)
+    }
+  }, [query, kindFilter, searchHistory, runExtensionSearch])
 
   const handleKeyPress = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -142,6 +171,9 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
     activeSearchIdRef.current = null
     setQuery('')
     setResults({})
+    setMbResults([])
+    setMbLoading(false)
+    setMbError(null)
     setIsLoading(false)
     setError(null)
     setHasSearched(false)
@@ -151,12 +183,20 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
   }, [onClose])
 
   const handleCardClick = useCallback((extensionId: string, item: any) => {
+    if (extensionId === 'mangabaka') {
+      const title = String(item.title || '').trim()
+      if (title) {
+        setQuery(title)
+        void runExtensionSearch(title, kindFilter)
+      }
+      return
+    }
     const identifier = item.slug || item.id
     if (identifier) {
       navigate(`/details/${encodeURIComponent(extensionId)}/${encodeURIComponent(identifier)}`)
       handleClose()
     }
-  }, [navigate, handleClose])
+  }, [navigate, handleClose, runExtensionSearch, kindFilter])
 
   const handleHistoryClick = useCallback((historyQuery: string) => {
     setQuery(historyQuery)
@@ -169,18 +209,32 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
   }, [])
 
   const getResultsCount = useCallback(() => {
-    let count = 0
+    let count = mbResults.length
     for (const [_, result] of Object.entries(results)) {
       if (result.success && Array.isArray(result.data)) {
         count += result.data.length
       }
     }
     return count
-  }, [results])
+  }, [results, mbResults])
 
-  const resultItems = useMemo(() => Object.entries(results), [results])
+  const resultItems = useMemo(() => {
+    const entries = Object.entries(results)
+    if (hasSearched && (mbResults.length > 0 || mbError)) {
+      const mbResult: SearchResult = {
+        success: !mbError,
+        data: mbResults,
+        total: mbResults.length,
+        error: mbError ?? undefined,
+        extensionId: 'mangabaka',
+        name: 'MangaBaka',
+      }
+      return [['MangaBaka', mbResult] as [string, SearchResult], ...entries]
+    }
+    return entries
+  }, [results, mbResults, mbError, hasSearched])
 
-  const showNoResults = hasSearched && !isLoading && Object.keys(results).length === 0 && query && !error
+  const showNoResults = hasSearched && !isLoading && !mbLoading && Object.keys(results).length === 0 && mbResults.length === 0 && !mbError && query && !error
 
   const handleFilterChange = useCallback((_event: React.MouseEvent<HTMLElement>, newFilter: FilterType | null) => {
     if (newFilter !== null) {
@@ -206,6 +260,28 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
     return () => { cancelled = true }
   }, [open])
 
+  const seedKeyRef = useRef('')
+  useEffect(() => {
+    if (!open) {
+      seedKeyRef.current = ''
+      return
+    }
+    const seedQuery = (initialQuery ?? '').trim()
+    if (!seedQuery) return
+    const seedKind = (initialKind ?? 'comic') as ExtensionKind
+    const key = `${seedKind}:${seedQuery}`
+    if (seedKeyRef.current === key) return
+    seedKeyRef.current = key
+    setQuery(seedQuery)
+    setKindFilter(seedKind)
+    setResults({})
+    setHasSearched(false)
+    const timer = window.setTimeout(() => {
+      void handleSearch(seedKind, seedQuery)
+    }, 50)
+    return () => window.clearTimeout(timer)
+  }, [open, initialQuery, initialKind, handleSearch])
+
   const handleKindChange = useCallback((_event: React.MouseEvent<HTMLElement>, next: string | null) => {
     if (next === null) return
     const nextKind = next as ExtensionKind
@@ -214,12 +290,6 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
       void handleSearch(nextKind)
     }
   }, [hasSearched, query, handleSearch])
-
-  const kindHasExtensions = (kind: ExtensionKind) => {
-    if (!extensionKinds) return true
-    for (const k of extensionKinds.values()) if (k === kind) return true
-    return false
-  }
 
   return (
     <Dialog
@@ -370,10 +440,10 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
               <ToggleButton value="comic" aria-label="comic">
                 Comic
               </ToggleButton>
-              <ToggleButton value="novel" aria-label="novel" disabled={!kindHasExtensions('novel')}>
+              <ToggleButton value="novel" aria-label="novel">
                 Novel
               </ToggleButton>
-              <ToggleButton value="anime" aria-label="anime" disabled={!kindHasExtensions('anime')}>
+              <ToggleButton value="anime" aria-label="anime">
                 Anime
               </ToggleButton>
             </ToggleButtonGroup>
@@ -447,7 +517,7 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
           </Box>
         )}
 
-        {Object.keys(results).length > 0 && (
+        {resultItems.length > 0 && (
           <Box sx={{ height: 'calc(100% - 140px)', overflow: 'hidden' }}>
             <Box sx={{ mb: 1 }}>
               <Typography variant="subtitle2" gutterBottom sx={{ color: theme.palette.text.primary }}>

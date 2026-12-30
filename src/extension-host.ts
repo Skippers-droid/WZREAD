@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { socket } from '~/api/socket';
 import { isTauriRuntime, rawTauriInvoke } from '~/api/runtime';
 
@@ -15,7 +16,10 @@ interface FrameEntry {
   queue: any[];
   script: string;
   extensionId: string;
+  lastUsed: number;
 }
+
+const FRAME_IDLE_MS = 10 * 60 * 1000;
 
 const FRAME_URL = '/extension-worker-frame.html';
 
@@ -25,6 +29,7 @@ class ExtensionHost {
   private unpush: (() => void) | null = null;
   private initializing = false;
   private messageListener: ((event: MessageEvent) => void) | null = null;
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
 
   async initialize(): Promise<void> {
     if (this.unlisten || this.unpush || this.messageListener || this.initializing) {
@@ -33,7 +38,6 @@ class ExtensionHost {
     this.initializing = true;
     try {
       if (isTauriRuntime()) {
-        const { listen } = await import('@tauri-apps/api/event');
         this.unlisten = await listen<ExtensionRequest>('extension:request', (event) => {
           void this.handleRequest(event.payload);
         });
@@ -47,6 +51,7 @@ class ExtensionHost {
         void this.handleFrameMessage(event);
       };
       window.addEventListener('message', this.messageListener);
+      this.idleTimer = setInterval(() => this.unloadIdleFrames(), 60_000);
       void socket.available();
     } catch (err) {
       void err;
@@ -68,15 +73,30 @@ class ExtensionHost {
       window.removeEventListener('message', this.messageListener);
       this.messageListener = null;
     }
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
     for (const [, entry] of this.frames) {
       entry.frame.remove();
     }
     this.frames.clear();
   }
 
+  private unloadIdleFrames(): void {
+    const now = Date.now();
+    for (const [extensionId, entry] of this.frames) {
+      if (now - entry.lastUsed > FRAME_IDLE_MS) {
+        entry.frame.remove();
+        this.frames.delete(extensionId);
+      }
+    }
+  }
+
   private getFrame(extensionId: string, script: string): FrameEntry {
     const existing = this.frames.get(extensionId);
     if (existing && existing.script === script) {
+      existing.lastUsed = Date.now();
       return existing;
     }
     if (existing) {
@@ -94,6 +114,7 @@ class ExtensionHost {
       queue: [],
       script,
       extensionId,
+      lastUsed: Date.now(),
     };
     frame.addEventListener('load', () => {
       entry.ready = true;
@@ -110,6 +131,7 @@ class ExtensionHost {
   private async handleRequest(request: ExtensionRequest): Promise<void> {
     try {
       const entry = this.getFrame(request.extension_id, request.script);
+      entry.lastUsed = Date.now();
       const message = {
         __wzreadFrame: true,
         type: 'execute',

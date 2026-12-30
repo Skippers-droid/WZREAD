@@ -2,18 +2,9 @@ use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-pub const SENSITIVE_KEYS: &[&str] = &[
-    "tts_api_key",
-    "mangabaka_api_key",
-    "comic_translate_api_key",
-    "novel_translate_api_key",
-];
+pub use wzread_core::services::store::{is_sensitive_key, SENSITIVE_KEYS};
 
 const STORE_PATH: &str = "wz_store.json";
-
-pub fn is_sensitive_key(key: &str) -> bool {
-    SENSITIVE_KEYS.contains(&key)
-}
 
 pub fn get_sensitive(app: &AppHandle, key: &str) -> Option<Value> {
     let store = app.store(STORE_PATH).ok()?;

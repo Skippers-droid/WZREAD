@@ -165,6 +165,7 @@ function cfgOf(): ComicDisplaySettings {
       autoScroll: false,
       autoScrollSpeed: 60,
       autoNextChapter: false,
+      preloadDepth: 3,
       translateEnabled: false,
       translateApiUrl: '',
       translateApiKey: '',

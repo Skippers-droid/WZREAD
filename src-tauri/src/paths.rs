@@ -1,1 +1,1 @@
-pub use wzread_extension::paths::*;
+pub use wzread_core::paths::*;

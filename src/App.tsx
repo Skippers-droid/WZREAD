@@ -59,11 +59,11 @@ function ShellRoutes() {
   const account = getStoredAccount();
   const showSidebar = Boolean(account) && location.pathname !== '/';
   return (
-    <Box data-ui="app.shell" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+    <Box data-ui="app.shell" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden' }}>
       <ThemeSlot name="app.background" />
       <Box data-ui="app.frame" sx={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', zIndex: 1, background: theme.palette.background.default }}>
         {showSidebar && <Sidebar />}
-        <Box component="main" data-ui="app.main" sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
+        <Box component="main" data-ui="app.main" sx={{ flexGrow: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y pinch-zoom', overscrollBehaviorY: 'contain' }}>
           <Suspense fallback={
             <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
               <CircularProgress sx={{ color: theme.palette.primary.main }} />
@@ -90,6 +90,49 @@ function ShellRoutes() {
 
 function App() {
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>('dark');
+  const [androidProfileReady, setAndroidProfileReady] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    const ensureAndroidProfile = async () => {
+      let platform = '';
+      try {
+        platform = await invoke<string>('platform');
+      } catch {
+        return;
+      }
+      if (platform !== 'android') {
+        return;
+      }
+      if (cancelled) return;
+      setAndroidProfileReady(false);
+      try {
+        const result = await invoke<any>('accounts_local');
+        const current = getStoredAccount();
+        if (result?.session && current?.session !== result.session) {
+          localStorage.setItem(
+            'wzreadAccount',
+            JSON.stringify({
+              id: result.id,
+              name: result.name,
+              avatar: result.avatar,
+              session: result.session,
+            }),
+          );
+          window.location.hash = '#/library';
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // fall through to the standard profile picker
+      }
+      if (!cancelled) setAndroidProfileReady(true);
+    };
+    ensureAndroidProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [customColors, setCustomColors] = useState<any>(null);
   const [themeOverrides, setThemeOverrides] = useState<any>(null);
   const [packTheme, setPackTheme] = useState<Theme | null>(null);
@@ -245,7 +288,7 @@ function App() {
     themeOverrides || undefined
   );
 
-  if (!themeLoaded || loading || !isInitialized || appInitialized === null) {
+  if (!themeLoaded || loading || !isInitialized || appInitialized === null || !androidProfileReady) {
     return (
       <Box sx={{ display: 'flex', height: '100vh', justifyContent: 'center', alignItems: 'center', bgcolor: theme.palette.background.default }}>
         <CircularProgress sx={{ color: theme.palette.primary.main }} />

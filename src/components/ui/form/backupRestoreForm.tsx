@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Paper,
@@ -28,6 +28,7 @@ import {
 import { open } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { isTauriRuntime } from '~/api/runtime';
 import {
   fetchBackupData,
   restoreBackup,
@@ -62,6 +63,9 @@ export function BackupRestoreForm() {
   const [migrateTab, setMigrateTab] = useState<'comic' | 'novel' | 'anime'>('comic');
   const [bookmarkDragOver, setBookmarkDragOver] = useState(false);
   const [importingBookmarks, setImportingBookmarks] = useState(false);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const htmlInputRef = useRef<HTMLInputElement | null>(null);
+  const browserPickRef = useRef<((file: File | null) => void) | null>(null);
 
   const toggleCategory = (key: string) => {
     setSelected((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -82,6 +86,12 @@ export function BackupRestoreForm() {
     });
 
   const pickJsonFile = async (): Promise<File | null> => {
+    if (!isTauriRuntime()) {
+      return await new Promise<File | null>((resolve) => {
+        browserPickRef.current = resolve;
+        jsonInputRef.current?.click();
+      });
+    }
     try {
       const picked = await open({
         multiple: false,
@@ -98,6 +108,12 @@ export function BackupRestoreForm() {
   };
 
   const pickHtmlFile = async (): Promise<File | null> => {
+    if (!isTauriRuntime()) {
+      return await new Promise<File | null>((resolve) => {
+        browserPickRef.current = resolve;
+        htmlInputRef.current?.click();
+      });
+    }
     try {
       const picked = await open({
         multiple: false,
@@ -168,6 +184,7 @@ export function BackupRestoreForm() {
   };
 
   useEffect(() => {
+    if (!isTauriRuntime()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     getCurrentWebview()
@@ -346,6 +363,32 @@ export function BackupRestoreForm() {
 
   return (
     <>
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0] ?? null;
+          e.target.value = '';
+          const resolve = browserPickRef.current;
+          browserPickRef.current = null;
+          resolve?.(file);
+        }}
+      />
+      <input
+        ref={htmlInputRef}
+        type="file"
+        accept=".html,.htm,text/html"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0] ?? null;
+          e.target.value = '';
+          const resolve = browserPickRef.current;
+          browserPickRef.current = null;
+          resolve?.(file);
+        }}
+      />
       <Box sx={{ mb: { xs: 1.5, sm: 3 } }}>
         <Tabs
           value={activeTab}

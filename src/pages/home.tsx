@@ -3,6 +3,7 @@ import { Navigate } from 'react-router-dom';
 import {
   Avatar,
   Box,
+  CircularProgress,
   Button,
   Dialog,
   DialogActions,
@@ -13,8 +14,6 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-dialog';
-import { isTauriRuntime } from '~/api/runtime';
 import { activateAccount, getStoredAccount } from '~/api/account';
 
 export interface AccountInfo {
@@ -104,7 +103,8 @@ function ReadingHeading() {
 }
 
 export function Home() {
-  const stored = getStoredAccount();
+  const [stored, setStored] = useState(() => getStoredAccount());
+  const [checkingSession, setCheckingSession] = useState(() => Boolean(getStoredAccount()));
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,7 +115,6 @@ export function Home() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [dataDir, setDataDir] = useState<string | null>(null);
-  const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -138,6 +137,36 @@ export function Home() {
     })();
   }, [stored]);
 
+  useEffect(() => {
+    if (!stored) return;
+    let cancelled = false;
+    (async () => {
+      let valid = false;
+      try {
+        valid = await invoke<boolean>('accounts_session_valid', { session: stored.session });
+      } catch {
+        valid = false;
+      }
+      if (cancelled) return;
+      if (!valid) {
+        localStorage.removeItem('wzreadAccount');
+        setStored(null);
+      }
+      setCheckingSession(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [stored]);
+
+  if (checkingSession) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+        <CircularProgress sx={{ color: '#ffffff' }} />
+      </Box>
+    );
+  }
+
   if (stored) {
     return <Navigate to="/library" replace />;
   }
@@ -145,49 +174,35 @@ export function Home() {
   const resetCreateForm = () => {
     setName('');
     setPassword('');
-    setAvatarPath(null);
     setAvatarDataUrl(null);
     setError(null);
   };
 
-  const pickAvatarImage = async () => {
-    if (isTauriRuntime()) {
-      try {
-        const selected = await open({
-          multiple: false,
-          directory: false,
-          filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
-        });
-        if (typeof selected === 'string') {
-          setAvatarPath(selected);
-          setAvatarDataUrl(null);
-        }
-      } catch (err) {
-        setError((err as Error)?.message || 'Could not open the file manager');
-      }
-      return;
-    }
+  const pickAvatarImage = () => {
     fileInputRef.current?.click();
   };
 
-  const handleBrowserFile = (file: File | undefined) => {
+  const handleFile = (file: File | undefined) => {
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Image is larger than 5 MB');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setAvatarDataUrl(reader.result);
-        setAvatarPath(null);
+        setError(null);
       }
     };
     reader.readAsDataURL(file);
   };
 
-  const createPreview = avatarDataUrl
-    ?? (avatarPath ? convertFileSrc(avatarPath) : dicebearUrl(name || 'profile'));
+  const createPreview = avatarDataUrl ?? dicebearUrl(name || 'profile');
 
   const handleCreate = async () => {
-    if (!name.trim() || password.length < 4) {
-      setError('Enter a name and a password of at least 4 characters');
+    if (!name.trim() || password.length < 10) {
+      setError('Enter a name and a password of at least 10 characters');
       return;
     }
     setBusy(true);
@@ -196,15 +211,19 @@ export function Home() {
       const result = await invoke<AccountInfo & { session: string }>('accounts_create', {
         name: name.trim(),
         password,
-        avatar: avatarDataUrl ?? name.trim(),
+        avatar: name.trim(),
       });
       let avatar = result.avatar;
-      if (avatarPath) {
-        const updated = await invoke<{ avatar: string }>('accounts_set_avatar', {
-          id: result.id,
-          source_path: avatarPath,
-        });
-        avatar = updated.avatar;
+      if (avatarDataUrl) {
+        try {
+          const updated = await invoke<{ avatar: string }>('accounts_set_avatar', {
+            session: result.session,
+            data_base64: avatarDataUrl,
+          });
+          avatar = updated.avatar;
+        } catch (err) {
+          setError((err as Error)?.message || 'Could not save the profile image');
+        }
       }
       setCreateOpen(false);
       await activateAccount({
@@ -247,6 +266,7 @@ export function Home() {
       data-ui="page.home"
       sx={{
         minHeight: '100vh',
+        '@supports (min-height: 100dvh)': { minHeight: '100dvh' },
         bgcolor: '#050505',
         color: '#fff',
         display: 'flex',
@@ -254,7 +274,9 @@ export function Home() {
         alignItems: 'center',
         justifyContent: 'center',
         p: { xs: 2, sm: 4 },
+        pb: { xs: 'calc(112px + env(safe-area-inset-bottom, 0px))', sm: 6 },
         gap: 4,
+        boxSizing: 'border-box',
       }}
     >
       <ReadingHeading />
@@ -385,7 +407,7 @@ export function Home() {
               accept="image/png,image/jpeg,image/webp,image/gif"
               hidden
               onChange={(event) => {
-                handleBrowserFile(event.target.files?.[0]);
+                handleFile(event.target.files?.[0]);
                 event.target.value = '';
               }}
             />

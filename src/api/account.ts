@@ -94,7 +94,7 @@ export async function logoutAccount(): Promise<void> {
   const previous = getStoredAccount();
   if (previous) saveNamespace(previous.id);
   try {
-    await invoke('accounts_logout');
+    await invoke('accounts_logout', { session: previous?.session });
   } catch {
     // server-side account database reset is best effort
   }
