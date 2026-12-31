@@ -177,11 +177,18 @@ pub async fn fetch(
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }
-    let response = builder.send().await.map_err(|e| anyhow!("Request failed: {}", e))?;
+    let response = builder
+        .send()
+        .await
+        .map_err(|e| anyhow!("Request failed: {}", e))?;
     let final_url = response.url().to_string();
     let final_host = response.url().host_str().unwrap_or_default().to_string();
     if !allowed.is_empty() && !site_allowed(&final_host, &allowed) {
-        bail!("Source '{}' redirected to disallowed host '{}'", source, final_host);
+        bail!(
+            "Source '{}' redirected to disallowed host '{}'",
+            source,
+            final_host
+        );
     }
     if is_private_host_literal(&final_host) {
         bail!("Source '{}' redirected to a private address", source);
@@ -301,4 +308,49 @@ pub async fn open_stream(
         .send()
         .await
         .map_err(|e| anyhow!("Stream request failed: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn validate_public_url_rejects_private_and_loopback() {
+        for url in [
+            "http://127.0.0.1/",
+            "http://192.168.1.5/x.jpg",
+            "http://[fe80::1]/x.jpg",
+        ] {
+            let result = validate_public_url(url).await;
+            assert!(
+                result.is_err(),
+                "expected '{}' to be rejected, but it was accepted: {:?}",
+                url,
+                result
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_public_url_rejects_unsupported_scheme() {
+        let result = validate_public_url("ftp://example.com/x.jpg").await;
+        assert!(
+            result.is_err(),
+            "expected an ftp URL to be rejected, got {:?}",
+            result
+        );
+    }
+
+    // The https-only requirement is enforced in the `get_page_bytes` handler
+    // (crates/wzread-core/src/commands/events/extension_event.rs); this guard
+    // only proves the URL is public and not a local/private address.
+    #[tokio::test]
+    async fn validate_public_url_accepts_public_http() {
+        let result = validate_public_url("http://example.com/x.jpg").await;
+        assert!(
+            result.is_ok(),
+            "expected a public http URL to be accepted: {:?}",
+            result
+        );
+    }
 }

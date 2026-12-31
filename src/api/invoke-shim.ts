@@ -1,17 +1,21 @@
 import { socket } from './socket';
-import { isTauriRuntime, rawTauriInvoke } from './runtime';
+import { isAndroidPlatform, isTauriRuntime, rawTauriInvoke } from './runtime';
 import { getStoredAccount } from './account';
 
-function isTransportMiss(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
-  return (
-    message.includes('not available over the web socket') ||
-    message.includes('WebSocket unavailable') ||
-    message.includes('WebSocket request timed out') ||
-    message.includes('WebSocket closed') ||
-    message.includes('WebSocket connection failed')
-  );
-}
+const NATIVE_COMMANDS = new Set([
+  'pick_storage_folder',
+  'pick_theme_folder',
+  'read_text_file',
+  'read_file_base64',
+  'save_text_to_downloads',
+  'export_logs_to_downloads',
+  'speech',
+  'server_info',
+  'extension_fetch',
+  'accounts_set_avatar',
+  'cloudflare_open_challenge',
+  'cloudflare_close_challenge',
+]);
 
 export async function invoke<T = any>(command: string, args?: Record<string, any>): Promise<T> {
   const payload = args ?? {};
@@ -19,27 +23,31 @@ export async function invoke<T = any>(command: string, args?: Record<string, any
   const withSession = (value: Record<string, any>) =>
     session && !value.session ? { ...value, session } : value;
 
-  if (command === 'events') {
-    try {
-      const result = await socket.request<T>('events', payload, 120000);
-      return (result ?? null) as T;
-    } catch (err) {
-      if (isTauriRuntime() && isTransportMiss(err)) {
-        return rawTauriInvoke<T>('events', withSession(payload));
-      }
-      throw err;
+  if (NATIVE_COMMANDS.has(command)) {
+    if (!isTauriRuntime()) {
+      throw new Error(`Command '${command}' requires the native Tauri runtime`);
     }
+    return rawTauriInvoke<T>(command, withSession(payload));
   }
 
-  try {
-    const result = await socket.request<T>('invoke', { command, args: payload }, 120000);
-    return (result ?? null) as T;
-  } catch (err) {
-    if (isTauriRuntime() && isTransportMiss(err)) {
-      return rawTauriInvoke<T>(command, withSession(payload));
+  if (command === 'events') {
+    if (isAndroidPlatform()) {
+      return rawTauriInvoke<T>('events', withSession(payload));
     }
-    throw err;
+    const result = await socket.request<T>('events', payload, 120000);
+    return (result ?? null) as T;
   }
+
+  if (isAndroidPlatform()) {
+    return rawTauriInvoke<T>('events', {
+      operation: command,
+      payload: withSession(payload),
+      session: session ?? null,
+    });
+  }
+
+  const result = await socket.request<T>('invoke', { command, args: payload }, 120000);
+  return (result ?? null) as T;
 }
 
 export class Channel<T = unknown> {

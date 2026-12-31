@@ -154,7 +154,7 @@ impl SourceService {
     pub fn get_active_extensions(conn: &DbConn) -> Result<Vec<LoadedExtension>> {
         let mut stmt = conn.conn().prepare(
             r#"
-            SELECT le.* 
+            SELECT le.*
             FROM loaded_extension le
             JOIN source s ON le.source_id = s.id
             WHERE (le.is_active = 1 OR le.download_status = 'completed') AND s.is_active = 1
@@ -179,8 +179,26 @@ impl SourceService {
         for row in rows {
             extensions.push(row?);
         }
-
         Ok(extensions)
+    }
+
+    pub fn get_running_extensions(conn: &DbConn) -> Result<Vec<String>> {
+        let mut stmt = conn.conn().prepare(
+            r#"
+            SELECT le.extension_id
+            FROM loaded_extension le
+            JOIN source s ON le.source_id = s.id
+            WHERE le.is_active = 1 AND s.is_active = 1 AND le.extension_id IS NOT NULL
+            "#,
+        )?;
+
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row?);
+        }
+        Ok(ids)
     }
 
     pub fn get_loaded_extensions(conn: &DbConn, source_id: i64) -> Result<Vec<LoadedExtension>> {

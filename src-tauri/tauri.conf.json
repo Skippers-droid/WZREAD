@@ -34,8 +34,12 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https: wss: ws://127.0.0.1:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: theme: http://theme.localhost http://127.0.0.1:* http://localhost:*; font-src 'self' https://fonts.gstatic.com theme: http://theme.localhost; media-src 'self' theme: http://theme.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; frame-src 'self' theme: http://theme.localhost;",
-      "dangerousDisableAssetCspModification": ["style-src"]
+      "csp": "default-src 'self'; connect-src 'self' https: wss: ws://127.0.0.1:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: theme: http://theme.localhost http://127.0.0.1:* http://localhost:* asset: http://asset.localhost; font-src 'self' https://fonts.gstatic.com theme: http://theme.localhost; media-src 'self' theme: http://theme.localhost asset: http://asset.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; frame-src 'self' theme: http://theme.localhost;",
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/**", "$LOCALDATA/**"]
+      }
     }
   },
   "bundle": {
@@ -57,7 +61,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQzNjRFRjY3NDVDNTA4MjEKUldRaENNVkZaKzlrMDBoUVE5RkhuNkswVnNQTGcrVldtY01SL3A4OEFQSTFsK0pLeEwvaDNHb1YK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZDMDNENjc5NTUwMTEzNTgKUldSWUV3RlZlZFlEYkRGaG05NTVBQWtyZjJ2VDROaHhXRjdFdFM4dDJNK05DNXIzZTliWE9qRS8K",
       "endpoints": [
         "https://github.com/Skippers-droid/WZREAD/releases/latest/download/latest.json"
       ]

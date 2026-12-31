@@ -1,9 +1,10 @@
 import { Box, Typography, CssBaseline, Paper, Button, ToggleButton, ToggleButtonGroup, Skeleton, useTheme } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { ComicCard, fetchLibraryComics, fetchTags, getReadingHistory, SearchModal } from '~/components';
-import { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { ComicCard, fetchLibraryComics, parseLibraryComics, fetchTags, getReadingHistory, SearchModal } from '~/components';
+import { useState, useMemo, useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invoke } from '@tauri-apps/api/core';
+import { subscribeAppEvents } from '~/components/service/hooks/events/useAppEvents';
 import { fetchAllSettings } from '~/components/service/hooks/settings/useSettings';
 import { MediaRow } from '~/components/ui/layout/home/MediaRow';
 import { ThemeSlot } from '~/components/ui/theme/ThemeSlot';
@@ -96,7 +97,27 @@ export function Library() {
     queryFn: () => fetchLibraryComics(),
     staleTime: 2 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
+    refetchOnWindowFocus: true,
   });
+
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    return subscribeAppEvents((type, payload) => {
+      if (type === 'library.updated') {
+        const parsed = parseLibraryComics(payload);
+        if (parsed) {
+          queryClient.setQueryData(['libraryComics'], parsed);
+        } else {
+          void queryClient.invalidateQueries({ queryKey: ['libraryComics'] });
+        }
+      }
+      if (type === 'save_comic' || type === 'created_tags' || type === 'comic_updated') {
+        void queryClient.invalidateQueries({ queryKey: ['libraryComics'] });
+        void queryClient.invalidateQueries({ queryKey: ['tags'] });
+      }
+    });
+  }, [queryClient]);
 
   const {
     data: historyData,

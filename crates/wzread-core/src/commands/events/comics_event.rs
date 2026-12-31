@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use serde_json::Value;
 use crate::commands::comic::build_comic_data;
 use crate::commands::events::req_str;
 use crate::db::{DbConn, DbPool};
 use crate::extension::bus::ExtensionBus;
 use crate::models::{ReorderTagsInput, SaveComicInput, SaveTagInput};
 use crate::services::ComicService;
+use serde_json::Value;
 
 fn attach_source(mut item: Value, ext_id: &str) -> Value {
     if let Some(obj) = item.as_object_mut() {
@@ -40,8 +40,54 @@ fn attach_source(mut item: Value, ext_id: &str) -> Value {
     item
 }
 
-static LIBRARY_SCAN_AT: once_cell::sync::Lazy<std::sync::Mutex<std::collections::HashMap<i64, std::time::Instant>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static LIBRARY_SCAN_AT: once_cell::sync::Lazy<
+    std::sync::Mutex<std::collections::HashMap<i64, std::time::Instant>>,
+> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+pub fn library_payload(pool: &DbPool) -> Result<Value, String> {
+    let (comics, tags) = {
+        let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+        scan_local_library_once(pool, &conn);
+        let comics = ComicService::get_all_comics(&conn).map_err(|e| e.to_string())?;
+        let tags = ComicService::get_all_tags(&conn).map_err(|e| e.to_string())?;
+        (comics, tags)
+    };
+    let all_tag_names: Vec<String> = tags.iter().map(|t| t.name.clone()).collect();
+    let tag_map: std::collections::HashMap<i64, String> =
+        tags.into_iter().map(|t| (t.id, t.name)).collect();
+    let mut grouped: std::collections::HashMap<String, Vec<Value>> =
+        std::collections::HashMap::new();
+    for comic in &comics {
+        if comic.extension_id.trim().is_empty() {
+            continue;
+        }
+        let tag_name = comic
+            .tag_id
+            .and_then(|id| tag_map.get(&id).cloned())
+            .unwrap_or_else(|| "Untagged".to_string());
+        grouped
+            .entry(tag_name)
+            .or_default()
+            .push(build_comic_data(comic));
+    }
+    let mut tab_names: Vec<String> = all_tag_names;
+    for name in grouped.keys() {
+        if !tab_names.contains(name) && !grouped[name].is_empty() {
+            tab_names.push(name.clone());
+        }
+    }
+    let mut formatted: Vec<Value> = tab_names
+        .clone()
+        .into_iter()
+        .filter(|tag_name| !grouped.get(tag_name).map_or(true, |v| v.is_empty()))
+        .map(|tag_name| {
+            let tag_comics = grouped[&tag_name].clone();
+            serde_json::json!({ tag_name: tag_comics })
+        })
+        .collect();
+    formatted.insert(0, serde_json::json!({ "tags": tab_names }));
+    Ok(Value::Array(formatted))
+}
 
 fn scan_local_library_once(pool: &DbPool, conn: &DbConn) {
     let account_id = pool.account_id();
@@ -62,7 +108,7 @@ fn scan_local_library_once(pool: &DbPool, conn: &DbConn) {
     }
 }
 
-pub(crate) async fn dispatch(
+pub async fn dispatch(
     operation: &str,
     payload: &Value,
     pool: &DbPool,
@@ -73,8 +119,7 @@ pub(crate) async fn dispatch(
             let (comics, tags) = {
                 let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
                 scan_local_library_once(pool, &conn);
-                let comics =
-                    ComicService::get_all_comics(&conn).map_err(|e| e.to_string())?;
+                let comics = ComicService::get_all_comics(&conn).map_err(|e| e.to_string())?;
                 let tags = ComicService::get_all_tags(&conn).map_err(|e| e.to_string())?;
                 (comics, tags)
             };
@@ -199,48 +244,7 @@ pub(crate) async fn dispatch(
             Ok(Value::Array(formatted))
         }
         "updates.latest" => latest_updates_value(pool).await,
-        "get_library_comics" => {
-            let (comics, tags) = {
-                let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-                scan_local_library_once(pool, &conn);
-                let comics =
-                    ComicService::get_all_comics(&conn).map_err(|e| e.to_string())?;
-                let tags = ComicService::get_all_tags(&conn).map_err(|e| e.to_string())?;
-                (comics, tags)
-            };
-            let all_tag_names: Vec<String> = tags.iter().map(|t| t.name.clone()).collect();
-            let tag_map: std::collections::HashMap<i64, String> =
-                tags.into_iter().map(|t| (t.id, t.name)).collect();
-            let mut grouped: std::collections::HashMap<String, Vec<Value>> =
-                std::collections::HashMap::new();
-            for comic in &comics {
-                let tag_name = comic
-                    .tag_id
-                    .and_then(|id| tag_map.get(&id).cloned())
-                    .unwrap_or_else(|| "Untagged".to_string());
-                grouped
-                    .entry(tag_name)
-                    .or_default()
-                    .push(build_comic_data(comic));
-            }
-            let mut tab_names: Vec<String> = all_tag_names;
-            for name in grouped.keys() {
-                if !tab_names.contains(name) && !grouped[name].is_empty() {
-                    tab_names.push(name.clone());
-                }
-            }
-            let mut formatted: Vec<Value> = tab_names
-                .clone()
-                .into_iter()
-                .filter(|tag_name| !grouped.get(tag_name).map_or(true, |v| v.is_empty()))
-                .map(|tag_name| {
-                    let tag_comics = grouped[&tag_name].clone();
-                    serde_json::json!({ tag_name: tag_comics })
-                })
-                .collect();
-            formatted.insert(0, serde_json::json!({ "tags": tab_names }));
-            Ok(Value::Array(formatted))
-        }
+        "get_library_comics" => library_payload(pool),
         "save_comic" => {
             let input: SaveComicInput =
                 serde_json::from_value(payload.get("input").cloned().unwrap_or(Value::Null))
@@ -251,7 +255,9 @@ pub(crate) async fn dispatch(
                 let tag_name = if let Some(tag_id) = comic.tag_id {
                     ComicService::get_all_tags(&conn)
                         .ok()
-                        .and_then(|tags| tags.iter().find(|t| t.id == tag_id).map(|t| t.name.clone()))
+                        .and_then(|tags| {
+                            tags.iter().find(|t| t.id == tag_id).map(|t| t.name.clone())
+                        })
                         .unwrap_or_else(|| "Comic".to_string())
                 } else {
                     "Comic".to_string()
@@ -274,6 +280,26 @@ pub(crate) async fn dispatch(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
 
+            if extension_id == "local-library" || id.starts_with("lib://") {
+                let comic = {
+                    let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+                    ComicService::get_comic(&conn, &extension_id, &id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| {
+                            format!("Local library item not found: {} (run a library scan)", id)
+                        })?
+                };
+                let manga = if include_manga {
+                    Some(
+                        crate::commands::library::library_scan::local_manga_info(pool, &comic)
+                            .await?,
+                    )
+                } else {
+                    None
+                };
+                return Ok(serde_json::json!({ "comic": comic, "manga": manga }));
+            }
+
             if crate::extension::provider::is_tachiyomi(&extension_id) {
                 let manga = if include_manga {
                     match crate::extension::provider::manga_info(&extension_id, &id).await {
@@ -284,6 +310,22 @@ pub(crate) async fn dispatch(
                     None
                 };
                 return Ok(serde_json::json!({ "comic": null, "manga": manga }));
+            }
+
+            if extension_id == "mangabaka" {
+                let comic = {
+                    let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+                    ComicService::get_comic(&conn, &extension_id, &id).map_err(|e| e.to_string())?
+                };
+                let manga = if include_manga {
+                    match crate::sync::tracker::api::mangabaka_manga_info(&id).await {
+                        Ok(v) => Some(v),
+                        Err(e) => Some(serde_json::json!({ "error": e.to_string() })),
+                    }
+                } else {
+                    None
+                };
+                return Ok(serde_json::json!({ "comic": comic, "manga": manga }));
             }
 
             let comic = {
@@ -311,6 +353,11 @@ pub(crate) async fn dispatch(
                 .unwrap_or(0);
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             ComicService::delete_comic(&conn, comic_id).map_err(|e| e.to_string())?;
+            crate::context::push_app_event(serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "library.updated",
+                "params": { "reason": "delete", "comic_id": comic_id }
+            }));
             Ok(Value::Null)
         }
         "save_tag" => {

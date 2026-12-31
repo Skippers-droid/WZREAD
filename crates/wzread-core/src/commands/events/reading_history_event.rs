@@ -13,6 +13,7 @@ pub async fn save_reading_history_event(
     title: Option<String>,
     page_number: i64,
     cover: Option<String>,
+    read_duration_seconds: Option<i64>,
 ) -> Result<Value, String> {
     let conn = DbConn::get(&pool).map_err(|e| e.to_string())?;
     ReadingHistoryService::save_reading_history_ext(
@@ -24,6 +25,7 @@ pub async fn save_reading_history_event(
         title.as_deref(),
         page_number,
         cover.as_deref(),
+        read_duration_seconds,
     )
     .map_err(|e| e.to_string())?;
 
@@ -35,6 +37,7 @@ pub async fn save_reading_history_event(
         "title": title,
         "page_number": page_number,
         "cover": cover,
+        "read_duration_seconds": read_duration_seconds,
     });
 
     let event = serde_json::json!({ "jsonrpc": "2.0", "method": "reading_history", "params": event_payload });

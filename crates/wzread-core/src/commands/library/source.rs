@@ -323,6 +323,8 @@ pub struct GetSourceExtensionsArgs {
     pub kind: Option<String>,
     #[serde(default)]
     pub nsfw: Option<bool>,
+    #[serde(default)]
+    pub source_id: Option<i64>,
 }
 
 pub async fn get_source_extensions(
@@ -361,6 +363,7 @@ pub async fn get_source_extensions(
                 }
             });
         let include_nsfw = args.nsfw.unwrap_or(false);
+        let source_id = args.source_id;
 
         let Some(obj) = result.as_object() else {
             return result;
@@ -372,6 +375,11 @@ pub async fn get_source_extensions(
         let filtered: Vec<Value> = extensions
             .iter()
             .filter(|ext| {
+                if let Some(wanted) = source_id {
+                    if ext.get("source_id").and_then(|v| v.as_i64()) != Some(wanted) {
+                        return false;
+                    }
+                }
                 let is_nsfw = ext
                     .get("is_nsfw")
                     .and_then(|v| v.as_bool())

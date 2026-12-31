@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { fetchAllExtensions, fetchSources } from '~/components'
+import { fetchSourceExtensions, fetchSources } from '~/components'
 import {
   Box,
   Paper,
@@ -41,9 +41,19 @@ export function SourcesTab() {
       }
       try {
         setCatalogLoading(true)
-        const all = await fetchAllExtensions(100)
+        const external = sources.filter((source: any) => {
+          const link = String(source.source_link ?? '')
+          return link.startsWith('lnreader:') || link.startsWith('aidoku:')
+        })
+        const lists = await Promise.all(
+          external.map((source: any) =>
+            fetchSourceExtensions(1, 500, undefined, undefined, undefined, source.id)
+              .then((result: any) => result?.extensions ?? [])
+              .catch(() => []),
+          ),
+        )
         if (!active) return
-        setCatalog(all.extensions ?? [])
+        setCatalog(lists.flat())
       } catch {
         if (active) setCatalog([])
       } finally {

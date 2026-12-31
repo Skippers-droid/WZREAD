@@ -1,12 +1,12 @@
+use crate::commands::source::is_cjs_link;
 use crate::db::DbConn;
 use crate::db::DbPool;
-use crate::models::Source;
 use crate::extension::bus::ExtensionBus;
 use crate::extension::http_proxy::FetchError;
 use crate::extension::provider;
 use crate::extension::ExtensionHandler;
+use crate::models::Source;
 use crate::services::SourceService;
-use crate::commands::source::is_cjs_link;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tracing::{error, info};
@@ -29,12 +29,10 @@ fn active_source_link(pool: &DbPool) -> Result<String, String> {
         error!("Failed to get active source: {}", e);
         e.to_string()
     })?;
-    source
-        .map(|s| s.source_link)
-        .ok_or_else(|| {
-            error!("No active source found");
-            "No active source found".to_string()
-        })
+    source.map(|s| s.source_link).ok_or_else(|| {
+        error!("No active source found");
+        "No active source found".to_string()
+    })
 }
 
 fn active_source_link_for(pool: &DbPool, extension_id: &str) -> Result<String, String> {
@@ -43,8 +41,6 @@ fn active_source_link_for(pool: &DbPool, extension_id: &str) -> Result<String, S
     }
     active_source_link(pool)
 }
-
-
 
 pub async fn search_extensions(
     session: Option<String>,
@@ -62,11 +58,7 @@ pub async fn search_extensions(
 
     let source_link = active_source_link_for(&pool, &extension_id)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
 
     let result = match query_type.as_str() {
         "search" => {
@@ -128,11 +120,7 @@ pub async fn get_popular_extensions(
 
     let source_link = active_source_link(&pool)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
     let result = handler.get_popular_all(kind).await.map_err(|e| {
         error!("Get popular failed: {}", e);
         e.to_string()
@@ -156,11 +144,7 @@ pub async fn get_latest_extensions(
 
     let source_link = active_source_link(&pool)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
     let result = handler.get_latest_all(page, kind).await.map_err(|e| {
         error!("Get latest failed: {}", e);
         e.to_string()
@@ -184,11 +168,7 @@ pub async fn get_pagination_extensions(
 
     let source_link = active_source_link_for(&pool, &extension_id)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
     let result = handler
         .get_pagination_extension(&extension_id, page)
         .await
@@ -214,11 +194,7 @@ pub async fn get_manga_info(
 
     let source_link = active_source_link_for(&pool, &extension_id)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
     let result = handler.manga_info(&extension_id, &id).await.map_err(|e| {
         error!("Manga info failed: {}", e);
         e.to_string()
@@ -240,13 +216,14 @@ pub async fn get_episode_streams(
         extension_id, id, chapter
     );
 
+    if extension_id.trim() == "local-library" || id.starts_with("lib://") {
+        return crate::commands::library::library_scan::local_episode_streams(&pool, &id, &chapter)
+            .await;
+    }
+
     let source_link = active_source_link_for(&pool, &extension_id)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
     let result = handler
         .get_episode_streams(&extension_id, &id, &chapter)
         .await
@@ -271,13 +248,14 @@ pub async fn get_novel_chapter(
         extension_id, id, chapter
     );
 
+    if extension_id.trim() == "local-library" || id.starts_with("lib://") {
+        return crate::commands::library::library_scan::local_novel_chapter(&pool, &id, &chapter)
+            .await;
+    }
+
     let source_link = active_source_link_for(&pool, &extension_id)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
     let result = handler
         .get_novel_chapter(&extension_id, &id, &chapter)
         .await
@@ -316,6 +294,11 @@ pub(crate) async fn get_chapter_data_with(
         extension_id, id, chapter
     );
 
+    if extension_id.trim() == "local-library" || id.starts_with("lib://") {
+        return crate::commands::library::library_scan::local_chapter_data(pool, &id, &chapter)
+            .await;
+    }
+
     if provider::is_tachiyomi(&extension_id) {
         let result = provider::chapter_images(
             &extension_id,
@@ -351,7 +334,11 @@ pub(crate) async fn get_chapter_data_with(
     let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
 
     let kind = if is_external_extension_id(&extension_id) {
-        if extension_id.trim().to_ascii_lowercase().starts_with("lnreader:") {
+        if extension_id
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("lnreader:")
+        {
             "novel".to_string()
         } else {
             "comic".to_string()
@@ -423,7 +410,8 @@ pub(crate) async fn get_chapter_data_with(
     }
 
     let chapter_title = format!("Chapter {}", chapter);
-    let cached_path = crate::services::DownloadService::get_chapter_path(pool.account_id(), &id, &chapter_title);
+    let cached_path =
+        crate::services::DownloadService::get_chapter_path(pool.account_id(), &id, &chapter_title);
     if cached_path.exists() {
         let result = serde_json::json!({
             "success": true,
@@ -558,7 +546,8 @@ pub async fn download_extension_with(
         return Err("This extension comes from an APK-only repository (Aniyomi/IReader). WZRead does not download or run APK extensions.".to_string());
     }
 
-    if provider::is_tachiyomi(&extension_id) || provider::suwayomi_package(&extension_id).is_some() {
+    if provider::is_tachiyomi(&extension_id) || provider::suwayomi_package(&extension_id).is_some()
+    {
         let pkg = provider::suwayomi_package(&extension_id)
             .unwrap_or_else(|| extension_id.trim_start_matches("tachiyomi:").to_string());
         let resolved_id = source_id
@@ -599,7 +588,6 @@ pub async fn download_extension_with(
 
     let worker_id = handler.create_download_worker(&extension_id).await;
 
-
     handler
         .download_extension(&extension_id, &worker_id, Some(&source))
         .await
@@ -623,11 +611,7 @@ fn resolve_source_for_extension(
     if let Some(source_id) = source_id {
         if let Ok(source) = SourceService::get_all_sources(conn) {
             let parsed = source_id.parse::<i64>().ok();
-            if let Some(source) = parsed.and_then(|id| {
-                source
-                    .into_iter()
-                    .find(|s| s.id == id)
-            }) {
+            if let Some(source) = parsed.and_then(|id| source.into_iter().find(|s| s.id == id)) {
                 return Ok(Some(Source {
                     id: source.id,
                     source_name: source.source_name,
@@ -645,12 +629,17 @@ fn resolve_source_for_extension(
         .map_err(|e| format!("Failed to list sources: {}", e))?;
 
     for source in &sources {
-        let stored = SourceService::get_loaded_extensions(conn, source.id)
-            .map_err(|e| format!("Failed to load extensions for source {}: {}", source.source_name, e))?;
+        let stored = SourceService::get_loaded_extensions(conn, source.id).map_err(|e| {
+            format!(
+                "Failed to load extensions for source {}: {}",
+                source.source_name, e
+            )
+        })?;
         let hit = stored.iter().any(|ext| {
             let id_matches = ext.extension_id.as_deref().is_some_and(|id| {
                 id.eq_ignore_ascii_case(extension_id)
-                    || id.trim_start_matches("tachiyomi:")
+                    || id
+                        .trim_start_matches("tachiyomi:")
                         .eq_ignore_ascii_case(extension_id.trim_start_matches("tachiyomi:"))
             });
             id_matches || ext.extension_name.eq_ignore_ascii_case(extension_id)
@@ -717,9 +706,8 @@ pub(crate) async fn install_external_package(
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
-    let target_source_id: Option<i64> = source_id
-        .and_then(|id| id.parse::<i64>().ok())
-        .or_else(|| {
+    let target_source_id: Option<i64> =
+        source_id.and_then(|id| id.parse::<i64>().ok()).or_else(|| {
             let conn = DbConn::get(pool).ok()?;
             let sources = SourceService::get_all_sources(&conn).ok()?;
             sources
@@ -779,7 +767,12 @@ pub(crate) async fn install_external_package(
             cover: entry.as_ref().and_then(|e| e.icon_url.clone()),
             is_active: installed,
             is_loaded: installed,
-            download_status: if installed { "completed" } else { "not_downloaded" }.to_string(),
+            download_status: if installed {
+                "completed"
+            } else {
+                "not_downloaded"
+            }
+            .to_string(),
             source_name: resolved_source_name.clone(),
             kind: "comic".to_string(),
             extension_type: "suwayomi".to_string(),
@@ -809,7 +802,10 @@ pub(crate) async fn install_external_package(
         }
 
         if let Err(e) = SourceService::save_loaded_extensions(&mut conn, sid, &merged) {
-            error!("Failed to persist installed extension {}: {}", extension_id, e);
+            error!(
+                "Failed to persist installed extension {}: {}",
+                extension_id, e
+            );
         }
     }
 
@@ -859,11 +855,7 @@ pub async fn get_extension_download_status(
     let pool = crate::accounts::pool_for_session(session.as_deref())?;
     let source_link = active_source_link(&pool)?;
 
-    let handler = ExtensionHandler::new(
-        source_link,
-        pool.clone(),
-        bus.clone(),
-    );
+    let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
 
     if let Some(worker) = handler.get_worker_status(&worker_id).await {
         Ok(json!({
@@ -883,7 +875,6 @@ pub async fn get_extension_download_status(
     }
 }
 
-
 pub async fn install_paperback_source_command(
     session: Option<String>,
     registry_url: String,
@@ -899,4 +890,3 @@ pub async fn install_paperback_source_command(
     .await
     .map_err(|e| e.to_string())
 }
-

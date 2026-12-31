@@ -122,7 +122,6 @@ export function browseExtensions(
     {
       extension_id,
       query_type: query_type ?? null,
-      queryType: query_type ?? null,
       query: query ?? null,
       page: page ?? 1,
       kind: kind ?? null,

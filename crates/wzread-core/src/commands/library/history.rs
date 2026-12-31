@@ -12,6 +12,7 @@ pub async fn save_reading_history_ext(
     title: Option<String>,
     page_number: i64,
     cover: Option<String>,
+    read_duration_seconds: Option<i64>,
 ) -> Result<(), String> {
     let conn = DbConn::get(&pool).map_err(|e| e.to_string())?;
     ReadingHistoryService::save_reading_history_ext(
@@ -23,6 +24,7 @@ pub async fn save_reading_history_ext(
         title.as_deref(),
         page_number,
         cover.as_deref(),
+        read_duration_seconds,
     )
     .map_err(|e| e.to_string())?;
     Ok(())

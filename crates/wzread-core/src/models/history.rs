@@ -10,6 +10,8 @@ pub struct ChapterHistoryEntry {
     pub read_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_duration_seconds: Option<i64>,
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ReadingHistoryResponse {
@@ -38,6 +40,7 @@ mod tests {
             page_number: 1,
             read_at: "2026-12-15T17:05:07Z".to_string(),
             cover: Some("https://cdn.example.com/cover.webp".to_string()),
+            read_duration_seconds: Some(120),
         };
         let json = serde_json::to_value(&with_cover).unwrap();
         assert_eq!(json["cover"], "https://cdn.example.com/cover.webp");

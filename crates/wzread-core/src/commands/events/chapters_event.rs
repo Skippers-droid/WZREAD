@@ -88,7 +88,7 @@ fn scan_all_downloads(account_id: i64) -> Vec<Value> {
     out
 }
 
-pub(crate) async fn dispatch(
+pub async fn dispatch(
     operation: &str,
     payload: &Value,
     pool: &DbPool,

@@ -10,6 +10,7 @@ export type SaveReadingHistoryInput = {
   title?: string;
   page_number: number;
   cover?: string;
+  read_duration_seconds?: number;
 };
 
 export function postReadingHistory(data: SaveReadingHistoryInput): Promise<void | null> {
@@ -71,4 +72,8 @@ export function getReadingHistory(): Promise<any[]> {
     operation: 'get_reading_history',
     payload: {},
   }).then((result) => result ?? []);
+}
+
+export function fetchStatistics(): Promise<any> {
+  return invokeEvent<any>('get_statistics', {});
 }

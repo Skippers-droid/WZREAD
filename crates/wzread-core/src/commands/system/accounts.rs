@@ -23,6 +23,10 @@ pub fn accounts_set_avatar(session: &str, data_base64: &str) -> Result<Value, St
     accounts::accounts_set_avatar(session, data_base64)
 }
 
+pub fn accounts_set_avatar_bytes(session: &str, bytes: &[u8]) -> Result<Value, String> {
+    accounts::accounts_set_avatar_bytes(session, bytes)
+}
+
 pub fn accounts_lock(session: &str) -> Result<Value, String> {
     accounts::accounts_lock(session)
 }

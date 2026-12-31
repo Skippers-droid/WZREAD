@@ -10,6 +10,8 @@ import i18n from './i18n';
 import { I18nextProvider } from 'react-i18next';
 import { useAppSettings } from './context';
 import { invoke } from '@tauri-apps/api/core';
+import { useQueryClient } from '@tanstack/react-query';
+import { onSocketPush } from './api/socket';
 import { initializeExtensionHost, shutdownExtensionHost } from './extension-host';
 import { fetchSetting } from './components/service/hooks/settings/useSettings';
 import type { Theme } from './components/types/api';
@@ -31,6 +33,7 @@ const Chapter = lazy(() => import('./pages/chapter').then((mod) => ({ default: m
 const Settings = lazy(() => import('./pages/settings').then((mod) => ({ default: mod.Settings })));
 const ExtensionPage = lazy(() => import('./pages/extension').then((mod) => ({ default: mod.ExtensionPage })));
 const History = lazy(() => import('./pages/history').then((mod) => ({ default: mod.History })));
+const Statistics = lazy(() => import('./pages/statistics').then((mod) => ({ default: mod.Statistics })));
 
 function ThemeTabPage() {
   const { index } = useParams();
@@ -77,6 +80,7 @@ function ShellRoutes() {
               <Route path="/details/:extensionId/:id" element={<Details />} />
               <Route path="/chapter/:extensionId/:id/:chapterNumber" element={<Chapter />} />
               <Route path="/history" element={<History />} />
+              <Route path="/statistics" element={<Statistics />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/theme-tab/:index" element={<ThemeTabPage />} />
             </Routes>
@@ -89,8 +93,17 @@ function ShellRoutes() {
 }
 
 function App() {
+  const queryClient = useQueryClient();
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>('dark');
   const [androidProfileReady, setAndroidProfileReady] = useState(true);
+
+  useEffect(() => {
+    return onSocketPush((frame) => {
+      if (frame.type === 'socket.reconnected') {
+        void queryClient.invalidateQueries();
+      }
+    });
+  }, [queryClient]);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,7 +137,6 @@ function App() {
           return;
         }
       } catch {
-        // fall through to the standard profile picker
       }
       if (!cancelled) setAndroidProfileReady(true);
     };

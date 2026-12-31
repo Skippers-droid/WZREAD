@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Box,
   Paper,
@@ -16,7 +16,6 @@ import {
   Button,
 } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import { fetchUnassignedComics, deleteUnmigratedComic } from '~/components';
 
 const cleanDescription = (text: string | null | undefined): string => {
@@ -44,7 +43,8 @@ const truncateTitle = (title: string | null | undefined, maxLen = 48): string =>
 export function UnmigratedComics() {
   const theme = useTheme();
   const [comics, setComics] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(40);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -57,17 +57,26 @@ export function UnmigratedComics() {
     setSnackbar({ open: true, message, severity });
   };
 
-  const loadUnmigrated = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await fetchUnassignedComics();
-      setComics(data ?? []);
-    } catch (error) {
-      notify((error as Error).message || 'Failed to load unmigrated comics', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [notify]);
+  // Fetch the unmigrated list exactly once when the settings page mounts.
+  // There is deliberately no refresh button and no `library.updated` watcher:
+  // repeated reloads here churn the connection pool (the "too many concurrent
+  // connections" error) while this panel is open.
+  useEffect(() => {
+    let active = true;
+    fetchUnassignedComics()
+      .then((data) => {
+        if (active) setComics(data ?? []);
+      })
+      .catch((error) => {
+        if (active) notify((error as Error).message || 'Failed to load unmigrated comics', 'error');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleDelete = async (comicId: number, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -100,9 +109,6 @@ export function UnmigratedComics() {
             {comics.length} comic(s) without an assigned source
           </Typography>
         </Box>
-        <Button size="small" onClick={loadUnmigrated} disabled={loading} startIcon={<RefreshIcon fontSize="small" />}>
-          {loading ? 'Loading...' : 'Refresh'}
-        </Button>
       </Box>
 
       {loading ? (
@@ -119,8 +125,9 @@ export function UnmigratedComics() {
           </Typography>
         </Box>
       ) : (
+        <>
         <List disablePadding>
-          {comics.map((comic) => (
+          {comics.slice(0, visibleCount).map((comic) => (
             <ListItem
               key={comic.id}
               sx={{
@@ -148,6 +155,8 @@ export function UnmigratedComics() {
                       <img
                         src={comic.cover}
                         alt={comic.title || 'Untitled'}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
                         style={{
                           width: '100%',
                           height: '100%',
@@ -240,6 +249,14 @@ export function UnmigratedComics() {
             </ListItem>
           ))}
         </List>
+        {visibleCount < comics.length && (
+          <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1.5 }}>
+            <Button size="small" onClick={() => setVisibleCount((count) => count + 60)}>
+              Show {Math.min(60, comics.length - visibleCount)} more of {comics.length}
+            </Button>
+          </Box>
+        )}
+        </>
       )}
 
       <Snackbar

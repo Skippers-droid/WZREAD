@@ -44,6 +44,9 @@ async fn run_update_check(pool: &crate::db::DbPool, bus: &Arc<ExtensionBus>) -> 
         if dead_extensions.contains(&comic.extension_id) {
             continue;
         }
+        if comic.extension_id == "mangabaka" || comic.extension_id == "local-library" {
+            continue;
+        }
         let _kind = {
             let extensions = handler.extensions.lock().await;
             extensions

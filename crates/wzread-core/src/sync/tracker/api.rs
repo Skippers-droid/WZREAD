@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -362,7 +363,14 @@ pub async fn verify_mangabaka_key(api_key: &str) -> Result<serde_json::Value, St
     }
 }
 
-pub async fn match_mangabaka_series_id(title: &str) -> Result<Option<i64>, String> {
+pub struct MangabakaMatch {
+    pub id: i64,
+    pub title: Option<String>,
+    pub cover: Option<String>,
+    pub description: Option<String>,
+}
+
+pub async fn match_mangabaka_series(title: &str) -> Result<Option<MangabakaMatch>, String> {
     let client = tracker_client();
     let (status, body) = send_json(
         client
@@ -373,12 +381,41 @@ pub async fn match_mangabaka_series_id(title: &str) -> Result<Option<i64>, Strin
     if status != 200 {
         return Err(api_error_message(&body, "MangaBaka series match failed"));
     }
-    Ok(body
+    let series = body
         .get("data")
         .and_then(|d| d.as_array())
         .and_then(|a| a.first())
-        .and_then(|s| s.get("id"))
-        .and_then(|v| v.as_i64()))
+        .cloned();
+    let Some(series) = series else {
+        return Ok(None);
+    };
+    let id = series.get("id").and_then(|v| v.as_i64()).unwrap_or_default();
+    if id == 0 {
+        return Ok(None);
+    }
+    let cover = mangabaka_cover(&series);
+    Ok(Some(MangabakaMatch {
+        id,
+        title: {
+            let title = mangabaka_title(&series);
+            if title.is_empty() {
+                None
+            } else {
+                Some(title)
+            }
+        },
+        cover: if cover.is_empty() { None } else { Some(cover) },
+        description: series
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+    }))
+}
+
+pub async fn match_mangabaka_series_id(title: &str) -> Result<Option<i64>, String> {
+    Ok(match_mangabaka_series(title)
+        .await?
+        .map(|matched| matched.id))
 }
 
 pub async fn get_library_entry(
@@ -424,6 +461,49 @@ pub async fn upsert_library_entry(
             "Failed to upload tracking data to MangaBaka",
         ))
     }
+}
+
+/// Build a manga-details object for a MangaBaka-tracked series so migrated
+/// `mangabaka` comics open on the details page.
+pub async fn mangabaka_manga_info(series_id: &str) -> Result<serde_json::Value, String> {
+    let id = series_id
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| format!("Invalid MangaBaka series id: {}", series_id))?;
+    let client = tracker_client();
+    let (status, body) =
+        send_json(client.get(format!("{}/v1/series/{}", MANGAKA_BASE_URL, id))).await?;
+    if status != 200 {
+        return Err(api_error_message(
+            &body,
+            "Failed to load MangaBaka series data",
+        ));
+    }
+    let data = body.get("data").cloned().unwrap_or(body);
+    let title = data
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok(serde_json::json!({
+        "id": id.to_string(),
+        "ext_id": id.to_string(),
+        "slug": id.to_string(),
+        "title": title,
+        "alt_title": "",
+        "description": data.get("description").cloned().unwrap_or(Value::Null),
+        "cover": data.get("cover").cloned().unwrap_or(Value::Null),
+        "author": data.get("authors").and_then(|v| v.as_array())
+            .and_then(|a| a.first()).and_then(|v| v.as_str()).unwrap_or_default(),
+        "artist": Option::<String>::None,
+        "status": data.get("status").cloned().unwrap_or(Value::Null),
+        "type": data.get("type").cloned().unwrap_or(Value::Null),
+        "genres": data.get("genres").cloned().unwrap_or(Value::Array(Vec::new())),
+        "chapters": [],
+        "latest_chapter": data.get("latest_chapter").cloned().unwrap_or(Value::Null),
+        "total_chapters": data.get("total_chapters").cloned().unwrap_or(Value::Null),
+        "source": "mangabaka",
+    }))
 }
 
 pub async fn get_mangabaka_series_info(series_id: i64) -> Result<MangabakaSeriesInfo, String> {

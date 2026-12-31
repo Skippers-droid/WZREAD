@@ -23,6 +23,8 @@
     "@tauri-apps/plugin-process": "^2.3.1",
     "@tauri-apps/plugin-updater": "^2.10.1",
     "@videojs/react": "10.10.0",
+    "@webgpu/types": "^0.1.74",
+    "anime4k-webgpu": "1.0.0",
     "framer-motion": "^11.5.4",
     "hls.js": "1.7.5",
     "i18next": "^27.2.11",

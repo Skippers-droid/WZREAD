@@ -28,7 +28,12 @@ import FilterListIcon from '@mui/icons-material/FilterList'
 import AllInclusiveIcon from '@mui/icons-material/AllInclusive'
 import HistoryIcon from '@mui/icons-material/History'
 import { invoke } from '@tauri-apps/api/core'
-import { onExtensionSearchProgress, startExtensionSearch, fetchSourceExtensions } from '~/components'
+import {
+  onExtensionSearchProgress,
+  startExtensionSearch,
+  fetchSourceExtensions,
+  fetchAllSettings,
+} from '~/components'
 
 interface SearchModalProps {
   open: boolean
@@ -50,6 +55,36 @@ interface SearchResult {
   extensionId?: string
 }
 
+function normalizeSearchTitle(value: any): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+function findExtensionMatch(
+  results: Record<string, SearchResult>,
+  normalizedTitle: string,
+): { extensionId: string; identifier: string } | null {
+  for (const result of Object.values(results)) {
+    const items = Array.isArray(result.data) ? result.data : []
+    const match =
+      items.find((item: any) => normalizeSearchTitle(item.title) === normalizedTitle) ??
+      items.find(
+        (item: any) => {
+          const title = normalizeSearchTitle(item.title)
+          return title.includes(normalizedTitle) || normalizedTitle.includes(title)
+        },
+      )
+    const extensionId = result.extensionId || ''
+    const identifier = match?.slug || match?.id
+    if (extensionId && identifier) {
+      return { extensionId, identifier }
+    }
+  }
+  return null
+}
+
 export function SearchModal({ open, onClose, initialQuery, initialKind }: SearchModalProps) {
   const theme = useTheme()
   const navigate = useNavigate()
@@ -64,8 +99,10 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
   const [filterType, setFilterType] = useState<FilterType>('all')
   const [kindFilter, setKindFilter] = useState<ExtensionKind>('comic')
   const [extensionKinds, setExtensionKinds] = useState<Map<string, ExtensionKind> | null>(null)
+  const [extensionNames, setExtensionNames] = useState<Map<string, string>>(new Map())
   const activeUnlistenRef = useRef<(() => void) | null>(null)
   const activeSearchIdRef = useRef<string | null>(null)
+  const pendingTitleRef = useRef<string | null>(null)
   const [searchHistory, setSearchHistory] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('searchHistory')
@@ -113,7 +150,16 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
         activeSearchIdRef.current = null
       })
       activeUnlistenRef.current = unlisten
-      activeSearchIdRef.current = await startExtensionSearch('all', 'search', searchText, undefined, searchKind)
+      const searchId = await startExtensionSearch('all', 'search', searchText, undefined, searchKind)
+      activeSearchIdRef.current = searchId
+      window.setTimeout(() => {
+        if (activeSearchIdRef.current === searchId) {
+          activeUnlistenRef.current?.()
+          activeUnlistenRef.current = null
+          activeSearchIdRef.current = null
+          setIsLoading(false)
+        }
+      }, 25000)
     } catch (err) {
       setError((err as Error).message || String(err))
       setIsLoading(false)
@@ -137,6 +183,23 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
     void runExtensionSearch(searchText, searchKind)
 
     try {
+      // MangaBaka is a tracker-backed catalogue, not a user-installed
+      // extension. Only query it when the user has actually configured a
+      // MangaBaka API key, otherwise a bare search just fails against the
+      // tracker API and shows up as a bogus "source".
+      const settings = await fetchAllSettings()
+      const trackers = Array.isArray((settings as any)?.trackers)
+        ? (settings as any).trackers
+        : Array.isArray((settings as any)?.trackers?.trackers)
+          ? (settings as any).trackers.trackers
+          : []
+      const mbConfigured = Array.isArray(trackers)
+        ? trackers.some((t: any) => String(t?.name ?? '').toLowerCase().includes('mangabaka') && t?.configured === true)
+        : false
+      if (!mbConfigured) {
+        setMbError(null)
+        return
+      }
       const response = await invoke<any>('mangabaka_search', {
         query: searchText,
         kind: searchKind,
@@ -184,11 +247,11 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
 
   const handleCardClick = useCallback((extensionId: string, item: any) => {
     if (extensionId === 'mangabaka') {
-      const title = String(item.title || '').trim()
-      if (title) {
-        setQuery(title)
-        void runExtensionSearch(title, kindFilter)
-      }
+      const extId = String(item.ext_id ?? item.id ?? '').trim()
+      if (!extId) return
+      pendingTitleRef.current = null
+      navigate(`/details/mangabaka/${encodeURIComponent(extId)}`)
+      handleClose()
       return
     }
     const identifier = item.slug || item.id
@@ -196,7 +259,25 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
       navigate(`/details/${encodeURIComponent(extensionId)}/${encodeURIComponent(identifier)}`)
       handleClose()
     }
-  }, [navigate, handleClose, runExtensionSearch, kindFilter])
+  }, [navigate, handleClose, runExtensionSearch, kindFilter, results])
+
+  useEffect(() => {
+    const pending = pendingTitleRef.current
+    if (!pending) return
+    const found = findExtensionMatch(results, pending)
+    if (found) {
+      pendingTitleRef.current = null
+      navigate(`/details/${encodeURIComponent(found.extensionId)}/${encodeURIComponent(found.identifier)}`)
+      handleClose()
+      return
+    }
+    if (!isLoading && !mbLoading) {
+      pendingTitleRef.current = null
+      if (Object.keys(results).length === 0) {
+        setError('No installed source result matched that title. Try another search term.')
+      }
+    }
+  }, [results, isLoading, mbLoading, navigate, handleClose])
 
   const handleHistoryClick = useCallback((historyQuery: string) => {
     setQuery(historyQuery)
@@ -250,11 +331,21 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
         if (cancelled) return
         const exts = Array.isArray(res?.extensions) ? res.extensions : []
         const kinds = new Map<string, ExtensionKind>()
+        const names = new Map<string, string>()
         for (const e of exts) {
           const k = String((e as any).kind || 'comic').toLowerCase()
-          kinds.set(String(e.id).toLowerCase(), (k === 'novel' || k === 'anime' ? k : 'comic') as ExtensionKind)
+          const id = String(e.id).toLowerCase()
+          kinds.set(id, (k === 'novel' || k === 'anime' ? k : 'comic') as ExtensionKind)
+          if (e.name) {
+            names.set(id, String(e.name))
+            // Search results come back with the `tachiyomi:`/`mihon:` prefix,
+            // so also map the bare id for friendly display names.
+            const bare = id.replace(/^(tachiyomi|mihon):/, '')
+            if (bare && bare !== id) names.set(bare, String(e.name))
+          }
         }
         setExtensionKinds(kinds)
+        setExtensionNames(names)
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -566,12 +657,18 @@ export function SearchModal({ open, onClose, initialQuery, initialKind }: Search
               {resultItems.map(([extensionName, result]: [string, SearchResult]) => {
                 const extensionId = result.extensionId || extensionName
                 const hasError = !result.success
-                
+                const lookupId = String(extensionId).toLowerCase()
+                const displayName =
+                  result.name ||
+                  extensionNames.get(lookupId) ||
+                  extensionNames.get(lookupId.replace(/^(tachiyomi|mihon):/, '')) ||
+                  (extensionId === 'mangabaka' ? 'MangaBaka' : extensionName)
+
                 return (
                   <Box key={extensionName} sx={{ mb: 2 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
                       <Typography variant="caption" fontWeight="bold" sx={{ color: theme.palette.text.primary }}>
-                        {result.name || extensionName}
+                        {displayName}
                       </Typography>
                       {hasError && (
                         <Chip

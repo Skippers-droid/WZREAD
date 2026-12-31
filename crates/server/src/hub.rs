@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 use wzread_core::db::DbPool;
 
@@ -21,7 +21,7 @@ pub struct ConnAccount {
 }
 
 pub struct Hub {
-    conns: Mutex<HashMap<u64, UnboundedSender<String>>>,
+    conns: Mutex<HashMap<u64, Sender<String>>>,
     next_conn_id: AtomicU64,
     host_conns: Mutex<HashSet<u64>>,
     device_conns: Mutex<HashMap<u64, i64>>,
@@ -41,7 +41,7 @@ impl Hub {
         }
     }
 
-    pub fn register_conn(&self, tx: UnboundedSender<String>) -> u64 {
+    pub fn register_conn(&self, tx: Sender<String>) -> u64 {
         let id = self.next_conn_id.fetch_add(1, Ordering::Relaxed) + 1;
         self.conns.lock().unwrap().insert(id, tx);
         id
@@ -67,7 +67,17 @@ impl Hub {
     pub fn send_to_conn(&self, id: u64, message: String) -> bool {
         let tx = self.conns.lock().unwrap().get(&id).cloned();
         match tx {
-            Some(tx) => tx.send(message).is_ok(),
+            Some(tx) => match tx.try_send(message) {
+                Ok(()) => true,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    tracing::warn!(
+                        "Dropping outbound frame for connection {}: send buffer full",
+                        id
+                    );
+                    false
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
+            },
             None => false,
         }
     }

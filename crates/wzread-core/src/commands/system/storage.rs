@@ -61,7 +61,6 @@ pub async fn set_storage_dir(path: String) -> Result<String, String> {
     }
     let storage_path = std::path::PathBuf::from(&path);
 
-    // Create the standard folder structure under the storage directory
     let subdirs = [
         "library/comics",
         "library/novels",
@@ -75,12 +74,10 @@ pub async fn set_storage_dir(path: String) -> Result<String, String> {
             .map_err(|e| format!("Failed to create directory '{}': {}", dir.display(), e))?;
     }
 
-    // Write storage pointer inside the chosen storage folder itself
     let pointer = storage_path.join("storage.json");
     let content = json!({ "storage_dir": path }).to_string();
     std::fs::write(&pointer, content).map_err(|e| e.to_string())?;
 
-    // Create default library tags: comics, novels, anime
     let db_path = get_db_path().map_err(|e| format!("{:#}", e))?;
     if let Ok(conn) = crate::db::DbConn::open_from_path(&db_path) {
         let default_tags = vec![
@@ -104,22 +101,10 @@ pub async fn set_storage_dir(path: String) -> Result<String, String> {
     Ok(path)
 }
 
-pub async fn pick_storage_folder() -> Result<Option<StorageFolderResult>, String> {
-    #[cfg(not(target_os = "android"))]
-    {
-        use rfd::FileDialog;
-        let folder = FileDialog::new()
-            .set_title("Choose storage folder")
-            .pick_folder();
-        return Ok(folder.map(|p| StorageFolderResult {
-            uri: String::new(),
-            path: p.to_string_lossy().to_string(),
-        }));
-    }
-    #[cfg(target_os = "android")]
-    {
-        tracing::warn!("pick_storage_folder not supported on Android");
-        return Ok(None);
+pub fn storage_folder_from_path(path: String) -> StorageFolderResult {
+    StorageFolderResult {
+        uri: String::new(),
+        path,
     }
 }
 
@@ -136,4 +121,21 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
         return Err("File is larger than 64 MB".to_string());
     }
     std::fs::read_to_string(&path).map_err(|e| format!("Cannot read file: {}", e))
+}
+
+pub async fn read_file_base64(path: String) -> Result<String, String> {
+    let path = path.trim().to_string();
+    if path.is_empty() {
+        return Err("File path is empty".to_string());
+    }
+    let meta = std::fs::metadata(&path).map_err(|e| format!("Cannot open file: {}", e))?;
+    if meta.is_dir() {
+        return Err("Selected path is a folder".to_string());
+    }
+    if meta.len() > 128 * 1024 * 1024 {
+        return Err("File is larger than 128 MB".to_string());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read file: {}", e))?;
+    use base64::Engine;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }

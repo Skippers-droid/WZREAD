@@ -1,6 +1,25 @@
 import { listen } from '@tauri-apps/api/event';
 import { socket } from '~/api/socket';
-import { isTauriRuntime, rawTauriInvoke } from '~/api/runtime';
+import { apiFetch, isAndroidPlatform, isTauriRuntime, rawTauriInvoke } from '~/api/runtime';
+
+function extractFetchError(payload: any): string {
+  const error = payload?.error;
+  if (typeof error === 'string') {
+    try {
+      const parsed = JSON.parse(error);
+      const message = parsed?.errorData?.message ?? parsed?.error_data?.message;
+      if (typeof message === 'string' && message) return message;
+    } catch {
+    }
+    return error || 'Extension fetch failed';
+  }
+  if (error && typeof error === 'object') {
+    const message =
+      error?.errorData?.message ?? error?.error_data?.message ?? error?.message;
+    if (typeof message === 'string' && message) return message;
+  }
+  return 'Extension fetch failed';
+}
 
 interface ExtensionRequest {
   id: string;
@@ -204,30 +223,54 @@ class ExtensionHost {
     }
   }
 
+  private async performFetch(
+    data: { id: string; url: string; opts?: any },
+    extensionId: string,
+  ): Promise<any> {
+    const ipcArgs = {
+      id: data.id,
+      extensionId,
+      url: data.url,
+      opts: data.opts ?? null,
+    };
+    if (isTauriRuntime() && isAndroidPlatform()) {
+      return rawTauriInvoke<any>('extension_fetch', ipcArgs);
+    }
+    let response: Response;
+    try {
+      response = await apiFetch('/api/extension-fetch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: data.id,
+          extension_id: extensionId,
+          url: data.url,
+          opts: data.opts ?? null,
+        }),
+      });
+    } catch (err) {
+      if (isTauriRuntime()) {
+        return rawTauriInvoke<any>('extension_fetch', ipcArgs);
+      }
+      throw err;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(extractFetchError(payload));
+    }
+    if (!payload) {
+      throw new Error('Extension fetch failed');
+    }
+    return payload;
+  }
+
   private async handleFetch(
     entry: FrameEntry,
     data: { id: string; extension_id: string; url: string; opts?: any },
   ): Promise<void> {
     try {
-      const result =
-        (await socket.request<any>(
-          'extension.fetch',
-          {
-            id: data.id,
-            extension_id: data.extension_id || entry.extensionId,
-            url: data.url,
-            opts: data.opts ?? null,
-          },
-          120000,
-        )) ??
-        (isTauriRuntime()
-          ? await rawTauriInvoke<any>('extension_fetch', {
-              id: data.id,
-              extensionId: data.extension_id || entry.extensionId,
-              url: data.url,
-              opts: data.opts ?? null,
-            })
-          : null);
+      const extensionId = data.extension_id || entry.extensionId;
+      const result = await this.performFetch(data, extensionId);
       if (!result) {
         throw new Error('Extension fetch failed');
       }

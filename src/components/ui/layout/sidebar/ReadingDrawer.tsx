@@ -68,7 +68,10 @@ export interface ComicDisplaySettings {
   translateFrom: string;
   translateTo: string;
   translateDepth: number;
+  upscaleMode: UpscaleMode;
 }
+
+export type UpscaleMode = 'off' | 'auto' | 'webgpu' | 'cpu';
 
 export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
   brightness: 100,
@@ -85,6 +88,7 @@ export const DEFAULT_COMIC_DISPLAY_SETTINGS: ComicDisplaySettings = {
   translateFrom: '',
   translateTo: 'English',
   translateDepth: 2,
+  upscaleMode: 'off',
 };
 
 export const TRANSLATE_SOURCE_LANGUAGES: Array<{ value: string; label: string }> = [
@@ -973,6 +977,33 @@ export function ReadingDrawer({
                       })
                     }
                   />
+                </Box>
+
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 2 }}>
+                  <Box>
+                    <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                      Page upscaling
+                    </Typography>
+                    <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                      Sharpen and enlarge pages with Anime4K (GPU) or a CPU fallback
+                    </Typography>
+                  </Box>
+                  <Select
+                    size="small"
+                    value={comicDisplaySettings?.upscaleMode ?? 'off'}
+                    onChange={(e) =>
+                      onComicDisplaySettingsChange?.({
+                        ...(comicDisplaySettings ?? DEFAULT_COMIC_DISPLAY_SETTINGS),
+                        upscaleMode: e.target.value as UpscaleMode,
+                      })
+                    }
+                    sx={{ minWidth: 96 }}
+                  >
+                    <MenuItem value="off">Off</MenuItem>
+                    <MenuItem value="auto">Auto</MenuItem>
+                    <MenuItem value="webgpu">WebGPU</MenuItem>
+                    <MenuItem value="cpu">CPU</MenuItem>
+                  </Select>
                 </Box>
               </Box>
             </Box>

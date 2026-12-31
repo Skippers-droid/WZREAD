@@ -15,7 +15,7 @@ path = "src/main.rs"
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
-tauri = { version = "2", features = [ "image-ico", "image-png"] }
+tauri = { version = "2", features = ["image-ico", "image-png", "protocol-asset"] }
 tauri-plugin-store = "2"
 tauri-plugin-dialog = "2"
 wzsource = { path = "../crates/wzsource" }
@@ -58,7 +58,7 @@ futures = "0.3"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-rfd = "0.18.0"
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "android")'.dependencies]

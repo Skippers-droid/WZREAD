@@ -4,6 +4,14 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export function isAndroidPlatform(): boolean {
+  return (
+    isTauriRuntime() &&
+    typeof navigator !== 'undefined' &&
+    /android/i.test(navigator.userAgent)
+  );
+}
+
 export function rawTauriInvoke<T = any>(command: string, args?: any): Promise<T> {
   const internals = (window as any).__TAURI_INTERNALS__;
   if (!internals?.invoke) {
@@ -88,4 +96,56 @@ export function mediaUrl(src?: string | null): string {
 
 export function isBrowserRuntime(): boolean {
   return !isTauriRuntime();
+}
+
+export interface ApiEndpoint {
+  base: string;
+  token: string | null;
+}
+
+let apiEndpointPromise: Promise<ApiEndpoint> | null = null;
+
+function wsUrlToHttpBase(url: string): string {
+  const httpUrl = url.replace(/^ws:/i, 'http:').replace(/^wss:/i, 'https:');
+  const match = httpUrl.match(/^https?:\/\/[^/]+/i);
+  return match ? match[0] : httpUrl.replace(/\/+$/, '');
+}
+
+async function resolveApiEndpoint(): Promise<ApiEndpoint> {
+  if (!isTauriRuntime()) {
+    return { base: window.location.origin, token: getDeviceToken() };
+  }
+  if (!apiEndpointPromise) {
+    apiEndpointPromise = rawTauriInvoke<{ url: string; token: string } | null>('server_info')
+      .then((info) => {
+        if (info?.url) {
+          return { base: wsUrlToHttpBase(info.url), token: info.token ?? null };
+        }
+        apiEndpointPromise = null;
+        return { base: '', token: null };
+      })
+      .catch(() => {
+        apiEndpointPromise = null;
+        return { base: '', token: null };
+      });
+  }
+  return apiEndpointPromise;
+}
+
+export async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+  options?: { session?: string },
+): Promise<Response> {
+  const endpoint = await resolveApiEndpoint();
+  const headers = new Headers(init.headers ?? {});
+  if (endpoint.token && !headers.has('x-wzread-token')) {
+    headers.set('x-wzread-token', endpoint.token);
+  }
+  const session = options?.session ?? getStoredAccount()?.session ?? null;
+  if (session && !headers.has('x-wzread-session')) {
+    headers.set('x-wzread-session', session);
+  }
+  const url = endpoint.base ? `${endpoint.base.replace(/\/+$/, '')}${path}` : path;
+  return fetch(url, { ...init, headers });
 }

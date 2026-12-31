@@ -19,7 +19,9 @@ import {
 import { fetchAllSettings, fetchSetting } from '~/components/service/hooks/settings/useSettings';
 import { readerScroller } from '~/components/service/hooks/reader/scroller';
 import { novelTranslateEngine } from '~/components/service/hooks/reader/novelTranslator';
+import { UpscaledPage } from '~/components/service/upscale/UpscaledPage';
 import { useAppSettings } from '../context';
+import { convertFileSrc } from '~/api/invoke-shim';
 import {
   ChapterContent,
   ChapterCloudflareChallenge,
@@ -159,6 +161,8 @@ export function Chapter() {
     () => ({ ...comicDisplaySettings, translateEnabled: false }),
     [comicDisplaySettings],
   );
+  const naturalWidths = useRef<Record<string, number>>({});
+  const boxWidths = useRef<Record<string, number>>({});
 
   useEffect(() => {
     if (!comicDisplaySettings.autoScroll || isPagedMode) {
@@ -328,7 +332,14 @@ export function Chapter() {
           throw new Error(res?.error || res?.message || 'Could not load chapter pages');
         }
         const batch: string[] = Array.isArray(res.images) ? res.images : [];
-        collected.push(...batch);
+        const isLocal = extensionId === 'local-library' || (id ?? '').startsWith('lib://');
+        collected.push(
+          ...batch.map((img: string) =>
+            isLocal && !/^(https?:|data:|blob:|asset:|theme:)/i.test(img)
+              ? convertFileSrc(img)
+              : img,
+          ),
+        );
         if (!res.has_more || batch.length === 0) break;
         page += 1;
       }
@@ -565,6 +576,7 @@ export function Chapter() {
             onPrevPage={handlePrevPage}
             onNextPage={handleNextPage}
             comicTranslate={effectiveComicSettings}
+            mediaType={mediaType}
           />
           {extraChapters.map((chapter) => (
             <Box key={chapter.number} sx={{ mt: 4, width: '100%' }}>
@@ -590,6 +602,7 @@ export function Chapter() {
                       width: '100%',
                       display: 'flex',
                       justifyContent: 'center',
+                      position: 'relative',
                       contentVisibility: 'auto',
                       containIntrinsicSize: 'auto 900px',
                     }}
@@ -600,7 +613,21 @@ export function Chapter() {
                       alt={`Chapter ${chapter.number} page ${index + 1}`}
                       loading="lazy"
                       style={{ width: '100%', height: 'auto', display: 'block' }}
+                      onLoad={(e) => {
+                        naturalWidths.current[image] = e.currentTarget.naturalWidth;
+                        boxWidths.current[`${chapter.number}-${index}`] = e.currentTarget.clientWidth;
+                      }}
                     />
+                    {(effectiveComicSettings?.upscaleMode ?? 'off') !== 'off' && (
+                      <UpscaledPage
+                        pageId={`extra-${chapter.number}-${index}`}
+                        url={image}
+                        mode={effectiveComicSettings?.upscaleMode ?? 'off'}
+                        naturalWidth={naturalWidths.current[image] ?? 0}
+                        displayedWidth={boxWidths.current[`${chapter.number}-${index}`] ?? 0}
+                        pixelRatio={window.devicePixelRatio || 1}
+                      />
+                    )}
                   </Box>
                 ))
               )}

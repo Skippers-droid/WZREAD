@@ -23,7 +23,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import LogoutIcon from '@mui/icons-material/Logout';
-import { SourceForm, ThemeForm, AdvanceForm, FontsLanguageForm, DownloadQueueForm, BackupRestoreForm, UnmigratedComics } from '~/components';
+import { SourceForm, ThemeForm, AdvanceForm, FontsLanguageForm, DownloadQueueForm, BackupRestoreForm } from '~/components';
 import { logoutAccount } from '~/api/account';
 import { TagsTab } from '~/components/ui/layout/tabs/TagsTab';
 
@@ -88,10 +88,7 @@ export function Settings() {
       )}
 
       {activeCategory === 'backup_migration' && (
-        <>
-          <BackupRestoreForm />
-          <UnmigratedComics />
-        </>
+        <BackupRestoreForm />
       )}
     </>
   );

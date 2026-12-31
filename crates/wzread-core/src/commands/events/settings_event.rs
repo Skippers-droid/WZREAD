@@ -37,7 +37,7 @@ pub fn tracked_comics_value(conn: &DbConn) -> Result<Value, String> {
     Ok(serde_json::to_value(tracked).map_err(|e| e.to_string())?)
 }
 
-pub(crate) async fn dispatch(
+pub async fn dispatch(
     operation: &str,
     payload: &Value,
     pool: &DbPool,

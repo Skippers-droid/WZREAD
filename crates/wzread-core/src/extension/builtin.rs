@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::db::{DbConn, DbPool};
@@ -96,6 +96,7 @@ fn find_source_id(conn: &DbConn, name: &str, link: &str) -> Result<i64, String> 
             [link],
             |row| row.get(0),
         )
+        .optional()
         .map_err(|e| e.to_string())?;
     if let Some(id) = existing {
         return Ok(id);
@@ -157,8 +158,9 @@ pub fn install(pool: &DbPool, b: &BuiltinSource) -> Result<Value, String> {
 }
 
 pub fn ensure_installed(pool: &DbPool) -> Result<(), String> {
+    let _ = pool;
     for builtin in BUILTINS {
-        install(pool, builtin)?;
+        ensure_script_installed(builtin)?;
     }
     Ok(())
 }

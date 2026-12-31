@@ -1,5 +1,7 @@
 import { invokeEvent } from '../events/useAppEvents';
 import { invoke } from '@tauri-apps/api/core';
+import { getStoredAccount } from '~/api/account';
+import { apiFetch, isTauriRuntime, rawTauriInvoke } from '~/api/runtime';
 
 export interface BackupData {
   sources?: any[];
@@ -17,23 +19,108 @@ export interface BackupOptions {
 
 const SLOW_TIMEOUT_MS = 300000;
 
+async function eventsIpc<T>(operation: string, payload: unknown): Promise<T> {
+  const session = getStoredAccount()?.session ?? null;
+  return rawTauriInvoke<T>('events', {
+    operation,
+    payload: payload ?? {},
+    session,
+  });
+}
+
+async function uploadBackupBytes(body: BodyInit): Promise<{ created: any[] }> {
+  const response = await apiFetch('/api/upload/backup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result?.error || 'Failed to import backup');
+  }
+  return result as { created: any[] };
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function fetchBackupData(options?: BackupOptions): Promise<BackupData> {
-  const result: any = await invokeEvent(
-    'get_backup_data',
-    {
-      include: options?.include ?? undefined,
-    },
-    SLOW_TIMEOUT_MS,
-  );
+  if (isTauriRuntime()) {
+    const result: any = await eventsIpc(
+      'get_backup_data',
+      {
+        include: options?.include ?? undefined,
+      },
+    );
+    return result ?? {};
+  }
+  const include = (options?.include ?? []).filter(Boolean);
+  const query = include.length > 0 ? `?include=${encodeURIComponent(include.join(','))}` : '';
+  const response = await apiFetch(`/api/backup/export${query}`, { method: 'GET' });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result?.error || 'Failed to create backup');
+  }
   return result ?? {};
 }
 
 export async function restoreBackup(data: BackupData): Promise<void> {
+  if (isTauriRuntime()) {
+    await eventsIpc('restore_backup', { data });
+    return;
+  }
   await invokeEvent('restore_backup', { data }, SLOW_TIMEOUT_MS);
 }
 
 export async function importBackupManga(data: any): Promise<{ created: any[] }> {
-  return invokeEvent<{ created: any[] }>('import_backup_manga', { data }, SLOW_TIMEOUT_MS);
+  if (isTauriRuntime()) {
+    return eventsIpc<{ created: any[] }>('import_backup_manga', { data });
+  }
+  const response = await apiFetch('/api/upload/backup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result?.error || 'Failed to import backup');
+  }
+  return result as { created: any[] };
+}
+
+export async function importTachibk(base64: string): Promise<{ created: any[] }> {
+  if (isTauriRuntime()) {
+    return eventsIpc<{ created: any[] }>('import_tachibk', { data: base64 });
+  }
+  return uploadBackupBytes(base64ToBytes(base64));
+}
+
+export async function importTachibkFile(file: Blob): Promise<{ created: any[] }> {
+  if (isTauriRuntime()) {
+    const base64 = await blobToBase64(file);
+    return eventsIpc<{ created: any[] }>('import_tachibk', { data: base64 });
+  }
+  const bytes = await file.arrayBuffer();
+  return uploadBackupBytes(bytes);
 }
 
 export async function fetchUnassignedComics(): Promise<any[]> {
@@ -54,6 +141,13 @@ export async function importBookmarks(htmlText: string): Promise<{ created: numb
 
 export async function deleteUnmigratedComic(comicId: number): Promise<void> {
   return await invokeEvent<void>('delete_unmigrated_comic', { comic_id: comicId });
+}
+
+export async function assignUnmigratedComic(comicId: number, extensionId: string): Promise<any> {
+  return await invokeEvent<any>('assign_unmigrated_comic', {
+    comic_id: comicId,
+    extension_id: extensionId,
+  });
 }
 
 export async function fetchMangabakaLibrary(): Promise<{ created: number }> {

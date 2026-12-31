@@ -19,7 +19,7 @@ pub use sessions::AccountContext;
 pub const MIN_PASSWORD_LEN: usize = 10;
 const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
 const UNLOCK_MAX_FAILURES: u32 = 5;
-const UNLOCK_LOCKOUT: Duration = Duration::from_secs(60);
+const UNLOCK_LOCKOUT: Duration = Duration::from_secs(600);
 const CREATE_MAX: u32 = 5;
 const CREATE_WINDOW: Duration = Duration::from_secs(60);
 
@@ -294,19 +294,23 @@ pub fn accounts_unlock(id: i64, password: &str, device_id: Option<i64>) -> Resul
 }
 
 pub fn accounts_set_avatar(session: &str, data_base64: &str) -> Result<Value, String> {
-    let account_id = sessions::session_account_id(session).ok_or_else(|| "Not signed in".to_string())?;
     let raw = data_base64.trim();
     let payload = raw.split_once(',').map(|(_, data)| data).unwrap_or(raw);
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload.trim())
         .map_err(|_| "Image upload is not valid base64".to_string())?;
+    accounts_set_avatar_bytes(session, &bytes)
+}
+
+pub fn accounts_set_avatar_bytes(session: &str, bytes: &[u8]) -> Result<Value, String> {
+    let account_id = sessions::session_account_id(session).ok_or_else(|| "Not signed in".to_string())?;
     if bytes.is_empty() {
         return Err("Image upload is empty".to_string());
     }
     if bytes.len() > MAX_AVATAR_BYTES {
         return Err("Image is larger than 5 MB".to_string());
     }
-    let ext = sniff_image_ext(&bytes)
+    let ext = sniff_image_ext(bytes)
         .ok_or_else(|| "Unsupported image. Use PNG, JPG, WEBP or GIF".to_string())?;
     let dir = crate::paths::app_data_dir().ok_or("Storage directory unavailable")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -335,7 +339,7 @@ pub fn accounts_set_avatar(session: &str, data_base64: &str) -> Result<Value, St
     } else {
         preferred
     };
-    std::fs::write(dir.join(&filename), &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(&filename), bytes).map_err(|e| e.to_string())?;
     conn.conn()
         .execute(
             "UPDATE accounts SET avatar = ?1 WHERE id = ?2",

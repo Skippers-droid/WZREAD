@@ -16,6 +16,7 @@ impl ReadingHistoryService {
         title: Option<&str>,
         page_number: i64,
         cover: Option<&str>,
+        read_duration_seconds: Option<i64>,
     ) -> Result<()> {
         let _key = format!("{}_{}", extension_id, id);
         let current_history = Self::get_history_map_ext(conn, extension_id, id)?;
@@ -33,6 +34,11 @@ impl ReadingHistoryService {
             .map(|s| s.to_string())
             .or(existing_cover);
 
+        let previous_duration = history
+            .get(&entry_key)
+            .and_then(|e| e.read_duration_seconds)
+            .unwrap_or(0);
+
         let entry = ChapterHistoryEntry {
             chapter_number,
             chapter_slug: chapter_slug.to_string(),
@@ -40,6 +46,7 @@ impl ReadingHistoryService {
             page_number,
             read_at: chrono::Utc::now().to_rfc3339(),
             cover,
+            read_duration_seconds: Some(previous_duration + read_duration_seconds.unwrap_or(0)),
         };
 
         history.insert(entry_key, entry);

@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use actix_web::{web, HttpRequest, HttpResponse};
+use futures_util::stream::StreamExt;
 use once_cell::sync::Lazy;
 use serde_json::{json, Value};
 
@@ -16,6 +18,8 @@ const PAIRING_TTL: Duration = Duration::from_secs(120);
 const MAX_PAIR_ATTEMPTS: u32 = 5;
 pub const DEFAULT_WEB_PORT: u16 = 8787;
 const MEDIA_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const AVATAR_MAX_BYTES: usize = 5 * 1024 * 1024;
+const BACKUP_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 struct PairingState {
     code: String,
@@ -178,6 +182,15 @@ pub fn serve_on(
                         .app_data(web::Data::new(token_data.clone()))
                         .route("/api/pair", web::post().to(pair_api))
                         .route("/api/media", web::get().to(media_api))
+                        .route("/api/extension-fetch", web::post().to(extension_fetch_api))
+                        .route(
+                            "/api/extension-fetch",
+                            web::method(actix_web::http::Method::OPTIONS)
+                                .to(extension_fetch_preflight),
+                        )
+                        .route("/api/upload/avatar", web::post().to(upload_avatar_api))
+                        .route("/api/upload/backup", web::post().to(upload_backup_api))
+                        .route("/api/backup/export", web::get().to(backup_export_api))
                         .route("/media", web::get().to(super::media::index))
                         .route("/theme/{folder}/{tail:.*}", web::get().to(theme_asset))
                         .route("/ws", web::get().to(super::ws::index))
@@ -349,6 +362,272 @@ fn request_token(req: &HttpRequest) -> Option<String> {
         }
     }
     None
+}
+
+fn request_session(req: &HttpRequest, query: &HashMap<String, String>) -> Option<String> {
+    query
+        .get("session")
+        .cloned()
+        .or_else(|| {
+            req.headers()
+                .get("x-wzread-session")
+                .and_then(|v| v.to_str().ok())
+                .map(|value| value.to_string())
+        })
+        .filter(|value| !value.is_empty())
+}
+
+fn authorize_request(
+    req: &HttpRequest,
+    query: &HashMap<String, String>,
+) -> Result<(), HttpResponse> {
+    if !trusted_http(req) {
+        return Err(HttpResponse::Forbidden().finish());
+    }
+    let Some(token) = request_token(req).or_else(|| query.get("token").cloned()) else {
+        return Err(HttpResponse::Unauthorized().finish());
+    };
+    let host_token = super::info().map(|(_, t)| t);
+    let authorized =
+        host_token.as_deref() == Some(token.as_str()) || auth::token_device_id(&token).is_some();
+    if !authorized {
+        return Err(HttpResponse::Unauthorized().finish());
+    }
+    Ok(())
+}
+
+async fn read_body_limited(mut payload: web::Payload, max: usize) -> Result<Vec<u8>, HttpResponse> {
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = payload.next().await {
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(_) => return Err(HttpResponse::BadRequest().finish()),
+        };
+        if bytes.len().saturating_add(chunk.len()) > max {
+            return Err(
+                HttpResponse::PayloadTooLarge().json(json!({ "error": "Payload too large" }))
+            );
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn cors_origin(req: &HttpRequest) -> Option<String> {
+    req.headers()
+        .get(actix_web::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|origin| auth::origin_is_local(Some(origin)))
+        .map(|origin| origin.to_string())
+}
+
+fn with_cors(mut response: HttpResponse, req: &HttpRequest) -> HttpResponse {
+    if let Some(origin) = cors_origin(req) {
+        if let Ok(value) = actix_web::http::header::HeaderValue::from_str(&origin) {
+            response
+                .headers_mut()
+                .insert(actix_web::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+            response.headers_mut().insert(
+                actix_web::http::header::VARY,
+                actix_web::http::header::HeaderValue::from_static("Origin"),
+            );
+        }
+    }
+    response
+}
+
+pub(crate) async fn extension_fetch_preflight(req: HttpRequest) -> HttpResponse {
+    let mut builder = HttpResponse::NoContent();
+    builder.insert_header(("Access-Control-Allow-Methods", "POST, OPTIONS"));
+    builder.insert_header((
+        "Access-Control-Allow-Headers",
+        "content-type, x-wzread-token, x-wzread-session, authorization",
+    ));
+    builder.insert_header(("Access-Control-Max-Age", "600"));
+    with_cors(builder.finish(), &req)
+}
+
+pub async fn extension_fetch_api(
+    body: web::Json<Value>,
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> HttpResponse {
+    if let Err(response) = authorize_request(&req, &query) {
+        return response;
+    }
+    let id = body
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let extension_id = body
+        .get("extension_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let url = body
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if extension_id.is_empty() || url.is_empty() {
+        return with_cors(
+            HttpResponse::BadRequest()
+                .json(json!({ "error": "extension_id and url are required" })),
+            &req,
+        );
+    }
+    let opts = body
+        .get("opts")
+        .filter(|value| !value.is_null())
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok());
+    let account_id = request_session(&req, &query)
+        .as_deref()
+        .and_then(accounts::context_for_session)
+        .map(|ctx| ctx.account_id);
+    let handle = tokio::task::spawn_blocking(move || {
+        match wzread_core::extension::http_proxy::extension_fetch(id, extension_id, url, opts) {
+            Ok(value) => serde_json::to_value(value)
+                .map_err(|_| "extension fetch serialization failed".to_string()),
+            Err(error) => Err(serde_json::to_value(error)
+                .map(|value| value.to_string())
+                .unwrap_or_else(|_| "extension fetch failed".to_string())),
+        }
+    });
+    let joined = match account_id {
+        Some(account_id) => {
+            wzread_core::context::CURRENT_ACCOUNT
+                .scope(account_id, handle)
+                .await
+        }
+        None => handle.await,
+    };
+    let response = match joined {
+        Ok(Ok(value)) => HttpResponse::Ok().json(value),
+        Ok(Err(message)) => HttpResponse::BadGateway().json(json!({ "error": message })),
+        Err(_) => HttpResponse::InternalServerError()
+            .json(json!({ "error": "extension fetch task failed" })),
+    };
+    with_cors(response, &req)
+}
+
+pub async fn upload_avatar_api(
+    payload: web::Payload,
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> HttpResponse {
+    if let Err(response) = authorize_request(&req, &query) {
+        return response;
+    }
+    let Some(session) = request_session(&req, &query) else {
+        return HttpResponse::Unauthorized().json(json!({ "error": "Sign in to a profile first" }));
+    };
+    let Some(ctx) = accounts::context_for_session(&session) else {
+        return HttpResponse::Unauthorized()
+            .json(json!({ "error": "Profile session is invalid or expired" }));
+    };
+    let bytes = match read_body_limited(payload, AVATAR_MAX_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(response) => return response,
+    };
+    let account_id = ctx.account_id;
+    let result = wzread_core::context::CURRENT_ACCOUNT
+        .scope(
+            account_id,
+            tokio::task::spawn_blocking(move || {
+                accounts::accounts_set_avatar_bytes(&session, &bytes)
+            }),
+        )
+        .await;
+    match result {
+        Ok(Ok(value)) => HttpResponse::Ok().json(value),
+        Ok(Err(message)) => HttpResponse::BadRequest().json(json!({ "error": message })),
+        Err(_) => {
+            HttpResponse::InternalServerError().json(json!({ "error": "Avatar upload failed" }))
+        }
+    }
+}
+
+pub async fn upload_backup_api(
+    payload: web::Payload,
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> HttpResponse {
+    if let Err(response) = authorize_request(&req, &query) {
+        return response;
+    }
+    let Some(session) = request_session(&req, &query) else {
+        return HttpResponse::Unauthorized().json(json!({ "error": "Sign in to a profile first" }));
+    };
+    let Some(ctx) = accounts::context_for_session(&session) else {
+        return HttpResponse::Unauthorized()
+            .json(json!({ "error": "Profile session is invalid or expired" }));
+    };
+    let bytes = match read_body_limited(payload, BACKUP_MAX_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(response) => return response,
+    };
+    let pool = ctx.pool.clone();
+    let result = wzread_core::context::CURRENT_ACCOUNT
+        .scope(
+            ctx.account_id,
+            tokio::task::spawn_blocking(move || {
+                wzread_core::commands::events::backup_event::import_backup_bytes(&pool, &bytes)
+            }),
+        )
+        .await;
+    match result {
+        Ok(Ok(value)) => HttpResponse::Ok().json(value),
+        Ok(Err(message)) => HttpResponse::BadRequest().json(json!({ "error": message })),
+        Err(_) => {
+            HttpResponse::InternalServerError().json(json!({ "error": "Backup import failed" }))
+        }
+    }
+}
+
+pub async fn backup_export_api(
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> HttpResponse {
+    if let Err(response) = authorize_request(&req, &query) {
+        return response;
+    }
+    let Some(session) = request_session(&req, &query) else {
+        return HttpResponse::Unauthorized().json(json!({ "error": "Sign in to a profile first" }));
+    };
+    let Some(ctx) = accounts::context_for_session(&session) else {
+        return HttpResponse::Unauthorized()
+            .json(json!({ "error": "Profile session is invalid or expired" }));
+    };
+    let include = query.get("include").map(|value| {
+        value
+            .split(',')
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect::<Vec<String>>()
+    });
+    let include = include.filter(|items| !items.is_empty());
+    let pool = ctx.pool.clone();
+    let result = wzread_core::context::CURRENT_ACCOUNT
+        .scope(
+            ctx.account_id,
+            tokio::task::spawn_blocking(move || {
+                wzread_core::commands::events::backup_event::get_backup_data_value(
+                    &pool,
+                    include.as_deref(),
+                )
+            }),
+        )
+        .await;
+    match result {
+        Ok(Ok(value)) => HttpResponse::Ok().json(value),
+        Ok(Err(message)) => HttpResponse::BadRequest().json(json!({ "error": message })),
+        Err(_) => {
+            HttpResponse::InternalServerError().json(json!({ "error": "Backup export failed" }))
+        }
+    }
 }
 
 fn content_type_for(path: &std::path::Path) -> &'static str {

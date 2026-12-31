@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchDownloadedChapters, fetchChapterData, downloadChapter as downloadChapterRemote } from '~/components'
 import type { DownloadChapterInput, DownloadChapterResponse } from '~/components'
+import { convertFileSrc } from '~/api/invoke-shim'
 
 interface UseChapterImagesProps {
   extensionId: string
@@ -91,6 +92,14 @@ export function useChapterData({
   const [appliedDataKey, setAppliedDataKey] = useState('')
   const dataKey = `${extensionId}|${id}|${chapterNumber}|${chapterSlug}|${page}`
 
+  const isLocalLibrary = extensionId === 'local-library' || id.startsWith('lib://')
+  const toMediaUrl = (value: string | null | undefined): string | null => {
+    if (!value) return null
+    if (!isLocalLibrary) return value
+    if (/^(https?:|data:|blob:|asset:|theme:)/i.test(value)) return value
+    return convertFileSrc(value)
+  }
+
   if (data && dataKey !== appliedDataKey) {
     setAppliedDataKey(dataKey)
     const result = data as any
@@ -107,14 +116,19 @@ export function useChapterData({
       setErrorReason(null)
       setIsCached(result.cached || false)
       setMediaType(result.media_type || 'image')
-      setCachePath(result.path || null)
-      
+      setCachePath(toMediaUrl(result.path) || null)
+
       if (result.media_type === 'video') {
         const streamList: Array<{ url: string; label: string; type: string }> = Array.isArray(result.streams) ? result.streams : []
-        setStreams(streamList)
-        setVideoSource(result.stream_url || streamList[0]?.url || result.path || null)
+        setStreams(streamList.map((stream) => ({ ...stream, url: toMediaUrl(stream.url) || stream.url })))
+        setVideoSource(
+          toMediaUrl(result.stream_url) ||
+            toMediaUrl(streamList[0]?.url) ||
+            toMediaUrl(result.path) ||
+            toMediaUrl(Array.isArray(result.images) ? result.images[0] : null),
+        )
         if (result.images && Array.isArray(result.images) && result.images.length > 0) {
-          setAllImages(result.images)
+          setAllImages((result.images as string[]).map(toMediaUrl).filter(Boolean) as string[])
           setTotalImages(result.total || result.images.length)
           setHasMore(result.has_more || false)
         } else {
@@ -124,10 +138,11 @@ export function useChapterData({
         }
       } else {
         if (result.images && Array.isArray(result.images) && result.images.length > 0) {
+          const converted = (result.images as string[]).map(toMediaUrl).filter(Boolean) as string[]
           if (page === 1) {
-            setAllImages(result.images)
+            setAllImages(converted)
           } else {
-            setAllImages(prev => [...prev, ...result.images])
+            setAllImages(prev => [...prev, ...converted])
           }
           setTotalImages(result.total || result.images.length)
           setHasMore(result.has_more || false)

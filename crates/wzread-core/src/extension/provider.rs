@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use crate::models::{ChapterImagesResult, ExtensionInfo, ExtensionListItem};
+use crate::models::ChapterImagesResult;
 use crate::suwayomi;
 use crate::suwayomi::client::SuwayomiClient;
 
@@ -336,77 +336,6 @@ pub async fn chapter_images(
         per_page,
         has_more: end < images.len(),
     })
-}
-
-pub async fn source_list_items() -> Vec<ExtensionListItem> {
-    let Ok(sources) = suwayomi::installed_sources().await else {
-        return Vec::new();
-    };
-
-    sources
-        .into_iter()
-        .map(|s| {
-            let name = if s.display_name.is_empty() {
-                s.name.clone()
-            } else {
-                s.display_name.clone()
-            };
-            let mut description = if s.lang.is_empty() {
-                String::new()
-            } else {
-                format!("Suwayomi · {}", s.lang)
-            };
-            if let Some(pkg) = &s.pkg_name {
-                if !description.is_empty() {
-                    description.push_str(" · ");
-                }
-                description.push_str(pkg);
-            }
-            ExtensionListItem {
-                name,
-                id: format!("{}{}", TACHIYOMI_PREFIX, s.id),
-                version: s.version.clone().unwrap_or_else(|| "1.0.0".to_string()),
-                description,
-                author: s.extension_name.clone().unwrap_or_default(),
-                cover: s.icon_url.clone(),
-                is_active: true,
-                is_loaded: true,
-                download_status: "completed".to_string(),
-                source_name: String::new(),
-                source_id: None,
-                kind: "comic".to_string(),
-                extension_type: "suwayomi".to_string(),
-            }
-        })
-        .collect()
-}
-
-pub async fn active_infos(kind_filter: Option<&str>) -> Vec<(String, ExtensionInfo)> {
-    let wanted = kind_filter
-        .map(|k| k.trim().to_lowercase())
-        .filter(|k| !k.is_empty() && k != "all");
-    if let Some(w) = &wanted {
-        if w != "comic" {
-            return Vec::new();
-        }
-    }
-
-    source_list_items()
-        .await
-        .into_iter()
-        .map(|item| {
-            let info = ExtensionInfo {
-                name: item.name.clone(),
-                version: item.version.clone(),
-                description: item.description.clone(),
-                author: item.author.clone(),
-                kind: item.kind.clone(),
-                site: None,
-                sites: None,
-            };
-            (item.id, info)
-        })
-        .collect()
 }
 
 pub struct SuwayomiRuntimeBridge;

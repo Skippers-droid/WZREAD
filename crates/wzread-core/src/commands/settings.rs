@@ -157,6 +157,15 @@ pub fn get_settings_section(
                     serde_json::to_value(sources).map_err(|e| e.to_string())?;
                 attach_source_extensions(&conn, &mut sources_value)?;
                 strip_source_extension_fields(&mut sources_value);
+                if let Some(arr) = sources_value.as_array_mut() {
+                    arr.retain(|source| {
+                        !source
+                            .get("source_link")
+                            .and_then(|v| v.as_str())
+                            .map(|link| link.trim_start().starts_with("builtin:"))
+                            .unwrap_or(false)
+                    });
+                }
                 obj.insert("sources".to_string(), sources_value);
             }
             if wants("active_extensions") {

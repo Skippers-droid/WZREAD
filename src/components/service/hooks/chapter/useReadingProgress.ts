@@ -50,6 +50,8 @@ export function useReadingProgress({ comicId, chapterNumber, extensionId, id, ti
   const [isInitialized, setIsInitialized] = useState(false)
   const lastPageUpdateRef = useRef<number>(currentPage)
   const lastOffsetUpdateRef = useRef<number>(currentOffset)
+  const pageStartedAtRef = useRef<number>(Date.now())
+  const accumulatedSecondsRef = useRef<number>(0)
 
   const storageKey = `reading_${extensionId}_${id}_chapter_${chapterNumber}`
 
@@ -84,6 +86,8 @@ export function useReadingProgress({ comicId, chapterNumber, extensionId, id, ti
       lastPageUpdateRef.current = 0
       lastOffsetUpdateRef.current = 0
     }
+    pageStartedAtRef.current = Date.now()
+    accumulatedSecondsRef.current = 0
     setIsInitialized(true)
     setIsLoading(false)
   }, [storageKey])
@@ -138,6 +142,7 @@ export function useReadingProgress({ comicId, chapterNumber, extensionId, id, ti
       title?: string
       page_number: number
       cover?: string
+      read_duration_seconds?: number
     }) => {
       return postReadingHistory(data)
     },
@@ -187,6 +192,12 @@ export function useReadingProgress({ comicId, chapterNumber, extensionId, id, ti
       return
     }
     
+    const now = Date.now()
+    if (pageStartedAtRef.current > 0) {
+      accumulatedSecondsRef.current += Math.max(0, (now - pageStartedAtRef.current) / 1000)
+    }
+    pageStartedAtRef.current = now
+
     lastPageUpdateRef.current = page
     lastOffsetUpdateRef.current = offset
     setCurrentPage(page)
@@ -201,6 +212,8 @@ export function useReadingProgress({ comicId, chapterNumber, extensionId, id, ti
     if (effectiveComicId > 0) {
       saveTimeoutRef.current = window.setTimeout(() => {
         if (effectiveComicId && chapterNumber) {
+          const readDuration = Math.round(accumulatedSecondsRef.current)
+          accumulatedSecondsRef.current = 0
           const pageNumber = page + 1
           const chapterNum = parseInt(chapterNumber)
           const chapterSlug = `${chapterNumber}`
@@ -214,6 +227,7 @@ export function useReadingProgress({ comicId, chapterNumber, extensionId, id, ti
             title: chapterTitle,
             page_number: pageNumber,
             cover: effectiveCover,
+            read_duration_seconds: readDuration > 0 ? readDuration : undefined,
           })
         }
       }, 300)

@@ -11,10 +11,10 @@ use crate::config::ServerConfig;
 pub mod assets;
 pub mod auth;
 pub mod config;
-pub mod dispatch;
 pub mod hub;
 pub mod media;
 pub mod protocol;
+pub mod router;
 pub mod search;
 pub mod web;
 pub mod ws;
@@ -230,12 +230,22 @@ pub fn start(bus: Arc<ExtensionBus>) {
             let system = actix_web::rt::System::new();
             system.block_on(async move {
                 let _ = actix_web::rt::spawn(status_pusher());
+                let _ = actix_web::rt::spawn(library_watcher());
 
                 let factory = move || {
                     let token = ws_token.clone();
                     actix_web::App::new()
                         .app_data(actix_web::web::Data::new(token))
                         .route("/ws", actix_web::web::get().to(ws::index))
+                        .route(
+                            "/api/extension-fetch",
+                            actix_web::web::post().to(web::extension_fetch_api),
+                        )
+                        .route(
+                            "/api/extension-fetch",
+                            actix_web::web::method(actix_web::http::Method::OPTIONS)
+                                .to(web::extension_fetch_preflight),
+                        )
                         .route("/media", actix_web::web::get().to(media::index))
                 };
 
@@ -276,6 +286,103 @@ async fn status_pusher() {
             let value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
             hub().publish_all_accounts(protocol::ServerFrame::push("suwayomi.status", value));
             last = text;
+        }
+    }
+}
+
+fn library_signature(root: &std::path::Path, depth: u32) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    collect_library_entries(root, "", 0, depth, &mut entries);
+    entries.sort();
+    entries.join("|")
+}
+
+fn collect_library_entries(
+    path: &std::path::Path,
+    prefix: &str,
+    level: u32,
+    max_depth: u32,
+    out: &mut Vec<String>,
+) {
+    if level > max_depth {
+        return;
+    }
+    let Ok(read) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let relative = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{}", prefix, name)
+        };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_dir() {
+            collect_library_entries(&entry.path(), &relative, level + 1, max_depth, out);
+        } else {
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|value| value.as_secs())
+                .unwrap_or(0);
+            out.push(format!("{}:{}:{}", relative, modified, metadata.len()));
+        }
+    }
+}
+
+async fn library_watcher() {
+    let mut signatures: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        for ctx in wzread_core::accounts::sessions::active_contexts() {
+            let Ok(root) = wzread_core::db::pool::account_dir(ctx.account_id) else {
+                continue;
+            };
+            let library_root = root.join("library");
+            let signature = library_signature(&library_root, 4);
+            if signatures.get(&ctx.account_id).map(|known| *known == signature).unwrap_or(false) {
+                continue;
+            }
+            signatures.insert(ctx.account_id, signature);
+            let account_id = ctx.account_id;
+            let pool = ctx.pool.clone();
+            let root = root.clone();
+            wzread_core::context::CURRENT_ACCOUNT
+                .scope(account_id, async move {
+                    let scanned = match wzread_core::db::DbConn::get(&pool) {
+                        Ok(conn) => {
+                            wzread_core::commands::library_scan::scan_library_at(&root, &conn)
+                        }
+                        Err(_) => 0,
+                    };
+                    if scanned == 0 {
+                        return;
+                    }
+                    match wzread_core::commands::events::comics_event::library_payload(&pool) {
+                        Ok(payload) => {
+                            push_app_event(serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "method": "library.updated",
+                                "params": payload,
+                            }));
+                            tracing::info!(
+                                "Library watcher ingested {} items for account {}",
+                                scanned,
+                                account_id
+                            );
+                        }
+                        Err(error) => tracing::warn!(
+                            "Library watcher payload failed for account {}: {}",
+                            account_id,
+                            error
+                        ),
+                    }
+                })
+                .await;
         }
     }
 }

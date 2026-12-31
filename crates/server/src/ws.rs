@@ -1,4 +1,6 @@
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use actix_ws::{Message, MessageStream, Session};
@@ -7,24 +9,11 @@ use futures_util::stream::StreamExt;
 use super::protocol::{ClientFrame, ServerFrame};
 use super::{auth, hub};
 use wzread_core::accounts::{self, sessions, system as system_db, AccountContext};
-use wzread_core::db::DbConn;
 
 const DEFAULT_MAX_FRAME_BYTES: usize = 24 * 1024 * 1024;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
-
-fn restricted_operation(op: &str) -> bool {
-    matches!(
-        op,
-        "save_source"
-            | "delete_source"
-            | "set_active_source"
-            | "uninstall_extension"
-            | "download_extension"
-            | "delete_unregistered_extensions"
-            | "save_tracker"
-            | "wipe_database"
-    )
-}
+const MAX_INFLIGHT: usize = 8;
+const OUTBOUND_BUFFER: usize = 256;
 
 fn max_frame_bytes() -> usize {
     let Some(value) = system_db::get_host_setting("max_frame_bytes_mb").ok().flatten() else {
@@ -42,18 +31,10 @@ fn max_frame_bytes() -> usize {
     }
 }
 
-fn require_account(conn_id: u64) -> Result<AccountContext, String> {
-    hub().conn_account(conn_id)
-        .map(|account| AccountContext {
-            account_id: account.account_id,
-            pool: account.pool,
-        })
-        .ok_or_else(|| "Sign in to a profile first".to_string())
-}
-
 fn spawn_reply(
     conn_id: u64,
     account_id: i64,
+    inflight: Arc<AtomicUsize>,
     id: Option<String>,
     kind: &'static str,
     fut: impl Future<Output = Result<serde_json::Value, String>> + Send + 'static,
@@ -69,6 +50,7 @@ fn spawn_reply(
             Ok(value) => ServerFrame::reply(id, kind, Some(value)),
             Err(message) => ServerFrame::error(id, "request_failed", &message),
         };
+        inflight.fetch_sub(1, Ordering::Relaxed);
         super::hub().send_to_conn(conn_id, outgoing);
     });
 }
@@ -106,22 +88,7 @@ pub async fn index(
     let max_frame = max_frame_bytes();
     let msg_stream = msg_stream.max_frame_size(max_frame);
     let token = token.get_ref().clone();
-    let local_browser = req
-        .peer_addr()
-        .map(|peer| {
-            peer.ip().is_loopback()
-                || auth::primary_lan_ip()
-                    .map(|ip| ip == peer.ip())
-                    .unwrap_or(false)
-        })
-        .unwrap_or(false);
-    actix_web::rt::spawn(handle_conn(
-        session,
-        msg_stream,
-        token,
-        max_frame,
-        local_browser,
-    ));
+    actix_web::rt::spawn(handle_conn(session, msg_stream, token, max_frame));
     Ok(response)
 }
 
@@ -130,10 +97,10 @@ async fn handle_conn(
     mut stream: MessageStream,
     token: String,
     max_frame: usize,
-    _local_browser: bool,
 ) {
-    let (direct_tx, mut direct_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (direct_tx, mut direct_rx) = tokio::sync::mpsc::channel::<String>(OUTBOUND_BUFFER);
     let conn_id = hub().register_conn(direct_tx);
+    let inflight = Arc::new(AtomicUsize::new(0));
     let mut authed = false;
     let deadline = tokio::time::sleep(AUTH_TIMEOUT);
     tokio::pin!(deadline);
@@ -233,25 +200,6 @@ async fn handle_conn(
                         continue;
                     }
 
-                    macro_rules! account {
-                        () => {
-                            match require_account(conn_id) {
-                                Ok(acct) => acct,
-                                Err(message) => {
-                                    let _ = session
-                                        .text(ServerFrame::error(
-                                            frame.id.clone(),
-                                            "login_required",
-                                            &message,
-                                        ))
-                                        .await;
-                                    continue;
-                                }
-                            }
-                        };
-                    }
-                    let is_host = hub().is_host_conn(conn_id);
-
                     match frame.kind.as_str() {
                         "account.auth" => {
                             let session_token = frame
@@ -306,149 +254,6 @@ async fn handle_conn(
                                 break;
                             }
                         }
-                        "suwayomi.status.get" => {
-                            let status = wzread_core::suwayomi::status().await;
-                            if session
-                                .text(ServerFrame::reply(frame.id, "suwayomi.status", Some(status)))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        "search.start" => {
-                            let acct = account!();
-                            let extension_id = frame
-                                .payload
-                                .get("extension_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("all")
-                                .to_string();
-                            let query_type = frame
-                                .payload
-                                .get("query_type")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("search")
-                                .to_string();
-                            let query = frame
-                                .payload
-                                .get("query")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            let page = frame.payload.get("page").and_then(|v| v.as_i64());
-                            let kind = frame
-                                .payload
-                                .get("kind")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            let search_id = super::search::run(
-                                &ctx.bus,
-                                &acct,
-                                conn_id,
-                                &extension_id,
-                                &query_type,
-                                query,
-                                page,
-                                kind,
-                            )
-                            .await;
-                            if session
-                                .text(ServerFrame::reply(
-                                    frame.id,
-                                    "search.started",
-                                    Some(serde_json::json!({ "search_id": search_id })),
-                                ))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        "search.cancel" => {
-                            let search_id = frame
-                                .payload
-                                .get("search_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            super::search::cancel(&search_id, conn_id);
-                            if session
-                                .text(ServerFrame::reply(frame.id, "ok", Some(serde_json::json!({ "cancelled": true }))))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        "media.play" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            let extension_id = frame
-                                .payload
-                                .get("extension_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let book_id = frame
-                                .payload
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let chapter = frame
-                                .payload
-                                .get("chapter")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let pool = acct.pool.clone();
-                            let bus = ctx.bus.clone();
-                            let device = hub().device_of_conn(conn_id);
-                            let id = frame.id.clone();
-                            spawn_reply(conn_id, acct.account_id, id, "media.session", async move {
-                                let handler = wzread_core::extension::ExtensionHandler::new(
-                                    String::new(),
-                                    pool,
-                                    bus,
-                                );
-                                let streams = handler
-                                    .get_episode_streams(&extension_id, &book_id, &chapter)
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                Ok(super::media::create_session(
-                                    acct.account_id,
-                                    device,
-                                    &streams.streams,
-                                ))
-                            });
-                        }
                         "extension.response" => {
                             if let Some(request_id) = frame.id.clone() {
                                 match super::hub().claim_response(&request_id, conn_id) {
@@ -465,33 +270,13 @@ async fn handle_conn(
                                 }
                             }
                         }
-                        "extension.fetch" => {
-                            let id = frame.id.clone();
-                            let payload = frame.payload.clone();
-                            let bound = payload
-                                .get("extension_id")
-                                .and_then(|v| v.as_str())
-                                .and_then(|ext| super::hub().bound_extension_for_conn(conn_id, ext));
-                            let account_id = require_account(conn_id)
-                                .map(|acct| acct.account_id)
-                                .unwrap_or(0);
-                            spawn_reply(conn_id, account_id, id, "extension.fetch.result", async move {
-                                match bound {
-                                    Some(extension_id) => {
-                                        run_extension_fetch(payload, Some(extension_id)).await
-                                    }
-                                    None => Err("No pending extension request for this fetch".to_string()),
-                                }
-                            });
-                        }
-                        "extension.download" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
+                        kind => {
+                            let Some(entry) = super::router::lookup(kind) else {
                                 if session
                                     .text(ServerFrame::error(
                                         frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
+                                        "unknown_type",
+                                        &format!("unknown message type: {}", kind),
                                     ))
                                     .await
                                     .is_err()
@@ -500,606 +285,80 @@ async fn handle_conn(
                                 }
                                 continue;
                             };
-                            let id = frame.id.clone();
-                            let pool = acct.pool.clone();
-                            let bus = ctx.bus.clone();
-                            let extension_id = frame
-                                .payload
-                                .get("extension_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let source_id = frame
-                                .payload
-                                .get("source_id")
-                                .map(|v| match v {
-                                    serde_json::Value::Number(n) => n.to_string(),
-                                    serde_json::Value::String(s) => s.clone(),
-                                    _ => v.to_string(),
-                                })
-                                .filter(|s| !s.is_empty() && s != "null");
-                            let source_name = frame
-                                .payload
-                                .get("source_name")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            spawn_reply(conn_id, acct.account_id, id, "ok", async move {
-                                wzread_core::commands::extension::download_extension_with(
-                                    &pool,
-                                    &bus,
-                                    extension_id,
-                                    source_id,
-                                    source_name,
-                                )
-                                .await
-                            });
-                        }
-                        "extension.download.status" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            let worker_id = frame
-                                .payload
-                                .get("worker_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let handler = wzread_core::extension::ExtensionHandler::new(
-                                String::new(),
-                                acct.pool.clone(),
-                                ctx.bus.clone(),
-                            );
-                            let outgoing = if let Some(worker) =
-                                handler.get_worker_status(&worker_id).await
-                            {
-                                ServerFrame::reply(
-                                    frame.id,
-                                    "download.status",
-                                    Some(serde_json::json!({
-                                        "success": true,
-                                        "worker_id": worker.id,
-                                        "extension_id": worker.extension_id,
-                                        "status": worker.status,
-                                        "message": worker.message,
-                                        "completed": worker.completed,
-                                        "error": worker.error,
-                                    })),
-                                )
-                            } else {
-                                ServerFrame::reply(
-                                    frame.id,
-                                    "download.status",
-                                    Some(serde_json::json!({
-                                        "success": false,
-                                        "error": "Worker not found"
-                                    })),
-                                )
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "extension.browse" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            let id = frame.id.clone();
-                            let pool = acct.pool.clone();
-                            let bus = ctx.bus.clone();
-                            let extension_id = frame
-                                .payload
-                                .get("extension_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let mut query_type = frame
-                                .payload
-                                .get("queryType")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            if query_type.is_empty() {
-                                query_type = frame
-                                    .payload
-                                    .get("query_type")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or_default()
-                                    .to_string();
-                            }
-                            let query = frame
-                                .payload
-                                .get("query")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let page = frame
-                                .payload
-                                .get("page")
-                                .and_then(|v| v.as_i64())
-                                .unwrap_or(1);
-                            spawn_reply(conn_id, acct.account_id, id, "browse.result", async move {
-                                wzread_core::commands::events::extension_event::browse_with(
-                                    &pool,
-                                    &bus,
-                                    extension_id,
-                                    query_type,
-                                    query,
-                                    page,
-                                )
-                                .await
-                            });
-                        }
-                        "chapter.download" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            match serde_json::from_value::<wzread_core::models::DownloadChapterInput>(
-                                frame.payload.get("input").cloned().unwrap_or(serde_json::Value::Null),
+                            let is_host = hub().is_host_conn(conn_id);
+                            let account = hub().conn_account(conn_id);
+                            if let Err(denied) = super::router::check_access(
+                                is_host,
+                                account.is_some(),
+                                entry.access,
                             ) {
-                                Ok(input) => {
-                                    let id = frame.id.clone();
-                                    let pool = acct.pool.clone();
-                                    let bus = ctx.bus.clone();
-                                    spawn_reply(conn_id, acct.account_id, id, "chapter.download.result", async move {
-                                        wzread_core::commands::chapter::download_chapter_with(
-                                            &pool,
-                                            &bus,
-                                            input,
-                                        )
-                                        .await
-                                    });
+                                if session
+                                    .text(ServerFrame::error(frame.id, denied.code, denied.message))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
                                 }
-                                Err(message) => {
+                                continue;
+                            }
+                            if inflight.load(Ordering::Relaxed) >= MAX_INFLIGHT {
+                                if session
+                                    .text(ServerFrame::error(
+                                        frame.id,
+                                        "busy",
+                                        "Too many concurrent requests on this connection",
+                                    ))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let bus = match super::context() {
+                                Some(ctx) => ctx.bus.clone(),
+                                None => {
                                     if session
                                         .text(ServerFrame::error(
                                             frame.id,
-                                            "chapter_download_failed",
-                                            &format!("Invalid chapter input: {}", message),
+                                            "unavailable",
+                                            "Server context unavailable",
                                         ))
                                         .await
                                         .is_err()
                                     {
                                         break;
                                     }
-                                }
-                            }
-                        }
-                        "chapter.downloads" => {
-                            let acct = account!();
-                            let comic_title = frame
-                                .payload
-                                .get("comic_title")
-                                .and_then(|v| v.as_str())
-                                .or_else(|| frame.payload.get("title").and_then(|v| v.as_str()))
-                                .unwrap_or_default()
-                                .to_string();
-                            let outgoing = ServerFrame::reply(
-                                frame.id,
-                                "chapter.downloads",
-                                Some(wzread_core::commands::events::chapters_event::chapter_downloads_value(
-                                    &acct.pool,
-                                    &comic_title,
-                                )),
-                            );
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "reading_history" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            let outgoing = if let Some(operation) = frame
-                                .payload
-                                .get("operation")
-                                .and_then(|v| v.as_str())
-                            {
-                                let inner = frame
-                                    .payload
-                                    .get("payload")
-                                    .cloned()
-                                    .unwrap_or(serde_json::Value::Null);
-                                match wzread_core::commands::events::history_event::dispatch(
-                                    operation,
-                                    &inner,
-                                    &acct.pool,
-                                    &ctx.bus,
-                                )
-                                .await
-                                {
-                                    Ok(value) => ServerFrame::reply(
-                                        frame.id,
-                                        "reading_history.result",
-                                        Some(value),
-                                    ),
-                                    Err(message) => {
-                                        ServerFrame::error(frame.id, "history_failed", &message)
-                                    }
-                                }
-                            } else {
-                                match wzread_core::commands::events::history_event::reading_history_with(
-                                    &acct.pool,
-                                    &frame.payload,
-                                ) {
-                                    Ok(value) => {
-                                        ServerFrame::reply(frame.id, "ok", Some(value))
-                                    }
-                                    Err(message) => ServerFrame::error(
-                                        frame.id,
-                                        "history_failed",
-                                        &message,
-                                    ),
+                                    continue;
                                 }
                             };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "events" => {
-                            let acct = account!();
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
+                            inflight.fetch_add(1, Ordering::Relaxed);
+                            let kind = entry.reply;
+                            let name = frame.kind.clone();
                             let id = frame.id.clone();
-                            let pool = acct.pool.clone();
-                            let bus = ctx.bus.clone();
                             let payload = frame.payload.clone();
-                            let account_id = acct.account_id;
-                            spawn_reply(conn_id, account_id, id, "events", async move {
-                                if let Some(ops) = payload
-                                    .get("operations")
-                                    .and_then(|v| v.as_array())
-                                {
-                                    let mut results = Vec::new();
-                                    for op in ops {
-                                        let op_name = op
-                                            .get("operation")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("");
-                                        let op_payload = op
-                                            .get("payload")
-                                            .cloned()
-                                            .unwrap_or(serde_json::Value::Null);
-                                        if !is_host && restricted_operation(op_name) {
-                                            results.push(serde_json::json!({
-                                                "operation": op_name,
-                                                "error": "This action is only allowed on the host",
-                                            }));
-                                            continue;
-                                        }
-                                        match wzread_core::commands::events::dispatch_operation(
-                                            op_name,
-                                            &op_payload,
-                                            &pool,
-                                            &bus,
-                                        )
-                                        .await
-                                        {
-                                            Ok(result) => results.push(serde_json::json!({
-                                                "operation": op_name,
-                                                "result": result,
-                                            })),
-                                            Err(error) => results.push(serde_json::json!({
-                                                "operation": op_name,
-                                                "error": error,
-                                            })),
-                                        }
-                                    }
-                                    Ok(serde_json::Value::Array(results))
-                                } else {
-                                    let operation = payload
-                                        .get("operation")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or_default();
-                                    let op_payload = payload
-                                        .get("payload")
-                                        .cloned()
-                                        .unwrap_or(serde_json::Value::Null);
-                                    if !is_host && restricted_operation(operation) {
-                                        return Err(
-                                            "This action is only allowed on the host".to_string(),
-                                        );
-                                    }
-                                    wzread_core::commands::events::dispatch_operation(
-                                        operation,
-                                        &op_payload,
-                                        &pool,
-                                        &bus,
-                                    )
-                                    .await
-                                }
+                            let device = hub().device_of_conn(conn_id);
+                            let conn_session = account.as_ref().map(|a| a.session.clone());
+                            let account = account.map(|a| AccountContext {
+                                account_id: a.account_id,
+                                pool: a.pool,
                             });
-                        }
-                        "invoke" => {
-                            let Some(ctx) = super::context() else {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "unavailable",
-                                        "Server context unavailable",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            };
-                            let id = frame.id.clone();
-                            let account = require_account(conn_id);
-                            let pool = account.as_ref().ok().map(|acct| acct.pool.clone());
-                            let account_id = account.as_ref().ok().map(|acct| acct.account_id).unwrap_or(0);
-                            let bus = ctx.bus.clone();
-                            let command = frame
-                                .payload
-                                .get("command")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let args = frame
-                                .payload
-                                .get("args")
-                                .cloned()
-                                .unwrap_or(serde_json::Value::Null);
-                            let device_id = hub().device_of_conn(conn_id);
-                            spawn_reply(conn_id, account_id, id, "ok", async move {
-                                crate::dispatch::dispatch(
-                                    pool.as_ref(),
-                                    &bus,
+                            let account_id = account
+                                .as_ref()
+                                .map(|a| a.account_id)
+                                .unwrap_or(0);
+                            spawn_reply(conn_id, account_id, inflight.clone(), id, kind, async move {
+                                let ctx = super::router::Ctx {
+                                    conn_id: Some(conn_id),
                                     is_host,
-                                    device_id,
-                                    &command,
-                                    args,
-                                )
-                                .await
+                                    device_id: device,
+                                    session: conn_session,
+                                    account,
+                                    bus,
+                                };
+                                super::router::call(&ctx, &name, payload).await
                             });
                         }
-                        "updates.latest" => {
-                            let acct = account!();
-                            let outgoing = match
-                                wzread_core::commands::events::comics_event::latest_updates_value(&acct.pool)
-                                    .await
-                            {
-                                Ok(value) => {
-                                    ServerFrame::reply(frame.id, "updates.latest", Some(value))
-                                }
-                                Err(message) => {
-                                    ServerFrame::error(frame.id, "updates_failed", &message)
-                                }
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "tracked.comics" => {
-                            let acct = account!();
-                            let outgoing = match DbConn::get(&acct.pool)
-                                .map_err(|e| e.to_string())
-                                .and_then(|conn| {
-                                    wzread_core::commands::events::settings_event::tracked_comics_value(&conn)
-                                }) {
-                                Ok(value) => {
-                                    ServerFrame::reply(frame.id, "tracked.comics", Some(value))
-                                }
-                                Err(message) => {
-                                    ServerFrame::error(frame.id, "tracked_failed", &message)
-                                }
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "sync.status" => {
-                            let acct = account!();
-                            let status = wzread_core::commands::system::sync::sync_status_value(&acct.pool).await;
-                            let outgoing = match status {
-                                Ok(value) => {
-                                    ServerFrame::reply(frame.id, "sync.status", Some(value))
-                                }
-                                Err(message) => {
-                                    ServerFrame::error(frame.id, "sync_failed", &message)
-                                }
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "sync.start_host" => {
-                            let acct = account!();
-                            if !is_host {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "forbidden",
-                                        "Only the host can start sync hosting",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            }
-                            let pool = acct.pool.clone();
-                            let port = frame
-                                .payload
-                                .get("port")
-                                .and_then(|v| v.as_u64())
-                                .map(|v| v as u16);
-                            let id = frame.id.clone();
-                            spawn_reply(conn_id, acct.account_id, id, "ok", async move {
-                                wzread_core::commands::system::sync::sync_start_host_value(&pool, port)
-                                    .await
-                            });
-                        }
-                        "sync.stop_host" => {
-                            let _ = account!();
-                            if !is_host {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "forbidden",
-                                        "Only the host can stop sync hosting",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            }
-                            let outgoing = match wzread_core::commands::system::sync::sync_stop_host_value().await {
-                                Ok(value) => ServerFrame::reply(frame.id, "ok", Some(value)),
-                                Err(message) => {
-                                    ServerFrame::error(frame.id, "sync_failed", &message)
-                                }
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "sync.connect" => {
-                            let acct = account!();
-                            if !is_host {
-                                if session
-                                    .text(ServerFrame::error(
-                                        frame.id,
-                                        "forbidden",
-                                        "Only the host can connect to sync hosts",
-                                    ))
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            }
-                            let pool = acct.pool.clone();
-                            let peer_address = frame
-                                .payload
-                                .get("peer_address")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let code = frame
-                                .payload
-                                .get("code")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let id = frame.id.clone();
-                            spawn_reply(conn_id, acct.account_id, id, "ok", async move {
-                                wzread_core::commands::system::sync::sync_connect_value(
-                                    &pool,
-                                    peer_address,
-                                    code,
-                                )
-                                .await
-                            });
-                        }
-                        "settings.get" => {
-                            let acct = account!();
-                            let outgoing = match read_setting(Some(&acct.pool), &frame.payload, is_host).await {
-                                Ok(value) => {
-                                    ServerFrame::reply(frame.id, "settings.value", Some(value))
-                                }
-                                Err(message) => {
-                                    ServerFrame::error(frame.id, "settings_failed", &message)
-                                }
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        "settings.set" => {
-                            let acct = account!();
-                            let outgoing = match write_setting(Some(&acct.pool), &frame.payload, is_host).await {
-                                Ok(()) => ServerFrame::reply(
-                                    frame.id,
-                                    "ok",
-                                    Some(serde_json::json!({ "success": true })),
-                                ),
-                                Err(message) => {
-                                    ServerFrame::error(frame.id, "settings_failed", &message)
-                                }
-                            };
-                            if session.text(outgoing).await.is_err() {
-                                break;
-                            }
-                        }
-                        other => {
-                            if session
-                                .text(ServerFrame::error(
-                                    frame.id,
-                                    "unknown_type",
-                                    &format!("unknown message type: {}", other),
-                                ))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-
                     }
                 }
                 Some(Ok(Message::Ping(bytes))) => {
@@ -1220,44 +479,4 @@ pub(crate) async fn write_setting(
     let conn = wzread_core::db::DbConn::get(pool).map_err(|e| e.to_string())?;
     wzread_core::services::SettingsService::set_setting(&conn, &key, &value).map_err(|e| e.to_string())?;
     Ok(())
-}
-
-async fn run_extension_fetch(
-    payload: serde_json::Value,
-    bound_extension_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let id = payload
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let extension_id = bound_extension_id.unwrap_or_else(|| {
-        payload
-            .get("extension_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string()
-    });
-    let url = payload
-        .get("url")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let opts = payload
-        .get("opts")
-        .cloned()
-        .and_then(|v| serde_json::from_value(v).ok());
-
-    let handle = tokio::task::spawn_blocking(move || {
-        wzread_core::extension::http_proxy::extension_fetch(id, extension_id, url, opts)
-            .map(|result| serde_json::to_value(result).unwrap_or(serde_json::Value::Null))
-            .map_err(|error| {
-                serde_json::to_value(error)
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|_| "extension fetch failed".to_string())
-            })
-    });
-    handle
-        .await
-        .map_err(|e| format!("extension fetch task failed: {}", e))?
 }

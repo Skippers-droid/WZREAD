@@ -107,8 +107,6 @@ impl ComicService {
         Ok(comics)
     }
 
-    /// Returns only the columns needed for the library grid view,
-    /// with pagination support for large libraries.
     pub fn get_all_comics_paginated(
         conn: &DbConn,
         page: i64,
@@ -116,11 +114,9 @@ impl ComicService {
     ) -> Result<(Vec<ComicListItem>, i64)> {
         let offset = (page - 1) * page_size;
 
-        // Get total count
         let mut count_stmt = conn.conn().prepare("SELECT COUNT(*) FROM comics")?;
         let total: i64 = count_stmt.query_row([], |row| row.get(0))?;
 
-        // Get only the columns needed for the grid
         let mut stmt = conn.conn().prepare(
             "SELECT id, extension_id, ext_id, slug, title, cover, status, tag_id, latest_chapter, latest_chapter_date, created_at FROM comics ORDER BY created_at DESC LIMIT ? OFFSET ?",
         )?;
@@ -147,6 +143,18 @@ impl ComicService {
         }
 
         Ok((comics, total))
+    }
+
+    pub fn get_comic_by_id(conn: &DbConn, comic_id: i64) -> Result<Option<Comic>> {
+        let mut stmt = conn
+            .conn()
+            .prepare("SELECT * FROM comics WHERE id = ?")?;
+        let result = stmt.query_row([comic_id], row_to_comic);
+        match result {
+            Ok(comic) => Ok(Some(comic)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn get_comic(conn: &DbConn, extension_id: &str, id: &str) -> Result<Option<Comic>> {

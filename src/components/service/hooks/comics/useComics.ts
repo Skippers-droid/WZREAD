@@ -46,12 +46,12 @@ export async function fetchComicsWithTags(): Promise<{
   return { tags, groups, comics: allComics };
 }
 
-export async function fetchLibraryComics(): Promise<{
+export function parseLibraryComics(data: any[] | null | undefined): {
   tags: string[];
   groups: Record<string, any[]>;
   comics: any[];
-}> {
-  const data = await invokeEvent<any[]>('get_library_comics', null);
+} | null {
+  if (!Array.isArray(data)) return null;
   let tags: string[] = [];
   const groups: Record<string, any[]> = {};
   for (const item of data) {
@@ -68,6 +68,15 @@ export async function fetchLibraryComics(): Promise<{
     allComics.push(...groupComics);
   }
   return { tags, groups, comics: allComics };
+}
+
+export async function fetchLibraryComics(): Promise<{
+  tags: string[];
+  groups: Record<string, any[]>;
+  comics: any[];
+}> {
+  const data = await invokeEvent<any[]>('get_library_comics', null);
+  return parseLibraryComics(data) ?? { tags: [], groups: {}, comics: [] };
 }
 
 export async function fetchComicDetails(

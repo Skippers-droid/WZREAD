@@ -5,6 +5,8 @@ import { FONT_SIZE_VALUES } from '~/components/ui/layout/sidebar/ReadingDrawer';
 import type { ProcessedParagraph, NovelReadingSettings, AppFont, ComicDisplaySettings } from '~/components';
 import { ComicPageOverlay, comicTranslateEngine } from '~/components/service/hooks/reader/comicTranslator';
 import { novelTranslateEngine, useNovelParagraphTranslation } from '~/components/service/hooks/reader/novelTranslator';
+import { UpscaledPage } from '~/components/service/upscale/UpscaledPage';
+import { resetUpscaleQueue } from '~/components/service/upscale/upscaleQueue';
 
 interface ChapterContentProps {
   isNovelBook: boolean;
@@ -37,6 +39,7 @@ interface ChapterContentProps {
   onPrevPage: () => void;
   onNextPage: () => void;
   comicTranslate?: ComicDisplaySettings | null;
+  mediaType?: string;
 }
 
 export function ChapterContent({
@@ -70,6 +73,7 @@ export function ChapterContent({
   onPrevPage,
   onNextPage,
   comicTranslate,
+  mediaType,
 }: ChapterContentProps) {
   useEffect(() => {
     comicTranslateEngine.setChapter(`${id || 'default'}#${chapterNumber || '0'}`);
@@ -171,7 +175,7 @@ export function ChapterContent({
             : `Episode ${chapterNumber}`}
         </Typography>
         <Box sx={{ mb: 2 }}>
-          {videoSource && /\.mp4($|\?)/i.test(videoSource) ? (
+          {videoSource && (mediaType === 'video' || /\.mp4($|\?)/i.test(videoSource)) ? (
             <video
               key={videoSource}
               id="anime-video-player"
@@ -294,6 +298,8 @@ export function ChapterContent({
       readingMode={readingMode}
       preloadDepth={Math.max(0, Number(comicTranslate?.preloadDepth ?? 3))}
       comicTranslate={comicTranslate}
+      comicId={id}
+      chapterNumber={chapterNumber}
       onPrevPage={onPrevPage}
       onNextPage={onNextPage}
     />
@@ -307,6 +313,8 @@ interface ComicPageListProps {
   readingMode: string;
   preloadDepth: number;
   comicTranslate?: ComicDisplaySettings | null;
+  comicId?: string;
+  chapterNumber?: string | number;
   onPrevPage: () => void;
   onNextPage: () => void;
 }
@@ -318,6 +326,8 @@ function ComicPageList({
   readingMode,
   preloadDepth,
   comicTranslate,
+  comicId,
+  chapterNumber,
   onPrevPage,
   onNextPage,
 }: ComicPageListProps) {
@@ -326,8 +336,14 @@ function ComicPageList({
   const [failedPages, setFailedPages] = useState<Set<number>>(() => new Set());
   const loadedRef = useRef<Set<number>>(new Set());
   const ratioRef = useRef<Record<string, number>>({});
+  const naturalWidths = useRef<Record<string, number>>({});
   const pageRefs = useRef<Array<HTMLDivElement | null>>([]);
   const imagesKey = images.join('|');
+  const upscaleMode = comicTranslate?.upscaleMode ?? 'off';
+
+  useEffect(() => {
+    resetUpscaleQueue(`${comicId || 'comic'}#${chapterNumber || 0}`);
+  }, [comicId, chapterNumber]);
 
   useEffect(() => {
     loadedRef.current = new Set();
@@ -420,6 +436,7 @@ function ComicPageList({
                   const target = e.currentTarget;
                   if (target.naturalWidth > 0 && target.naturalHeight > 0) {
                     ratioRef.current[image] = target.naturalWidth / target.naturalHeight;
+                    naturalWidths.current[image] = target.naturalWidth;
                   }
                   loadedRef.current.add(index);
                   setLoadedPages((prev) => {
@@ -467,6 +484,16 @@ function ComicPageList({
               >
                 <CircularProgress size={20} sx={{ opacity: 0.35, color: 'text.secondary' }} />
               </Box>
+            )}
+            {shouldLoad && !isFailed && upscaleMode !== 'off' && (
+              <UpscaledPage
+                pageId={`${comicId || 'comic'}-${chapterNumber || 0}-${index}`}
+                url={image}
+                mode={upscaleMode}
+                naturalWidth={naturalWidths.current[image] ?? 0}
+                displayedWidth={pageRefs.current[index]?.clientWidth ?? 0}
+                pixelRatio={window.devicePixelRatio || 1}
+              />
             )}
             {translateEnabled && (
               <ComicPageOverlay

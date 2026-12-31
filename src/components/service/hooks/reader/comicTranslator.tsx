@@ -173,6 +173,7 @@ function cfgOf(): ComicDisplaySettings {
       translateFrom: '',
       translateTo: 'English',
       translateDepth: 2,
+      upscaleMode: 'off',
     }
   );
 }

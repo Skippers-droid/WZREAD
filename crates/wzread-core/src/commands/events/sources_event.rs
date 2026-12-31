@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::commands::events::{req_bool, req_i64, req_opt_str, req_str};
-use wzsource::models::normalize_extension_kind;
-use crate::extension::loader::{fetch_manifest, find_extension_in_manifest, unwrap_manifest_url};
-use crate::commands::source::{get_source_extensions_with, save_source_with};
 use crate::commands::events::req_i64_opt;
+use crate::commands::events::{req_bool, req_i64, req_opt_str, req_str};
+use crate::commands::source::{get_source_extensions_with, save_source_with};
 use crate::db::{DbConn, DbPool};
 use crate::extension::bus::ExtensionBus;
+use crate::extension::loader::{fetch_manifest, find_extension_in_manifest, unwrap_manifest_url};
 use crate::services::SourceService;
+use wzsource::models::normalize_extension_kind;
 
 fn resolve_cover_url(source_link: &str, raw: &str) -> Option<String> {
     let value = raw.trim();
@@ -26,12 +26,13 @@ fn resolve_cover_url(source_link: &str, raw: &str) -> Option<String> {
     base.join(value).ok().map(|url| url.to_string())
 }
 
-pub(crate) async fn dispatch(
+pub async fn dispatch(
     operation: &str,
     payload: &Value,
     pool: &DbPool,
     bus: &Arc<ExtensionBus>,
-) -> Result<Value, String> {    match operation {
+) -> Result<Value, String> {
+    match operation {
         "get_active_source" => {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             let source = SourceService::get_active_source(&conn).map_err(|e| e.to_string())?;
@@ -81,20 +82,17 @@ pub(crate) async fn dispatch(
                 search: req_opt_str(payload, "search"),
                 kind: req_opt_str(payload, "kind"),
                 nsfw: payload.get("nsfw").and_then(|v| v.as_bool()),
+                source_id: req_i64_opt(payload, "source_id"),
             };
             let full = get_source_extensions_with(pool, bus).await?;
-            let filtered =
-                crate::commands::source::apply_source_filters(full, Some(&args));
+            let filtered = crate::commands::source::apply_source_filters(full, Some(&args));
             Ok(crate::commands::source::serialize_paginated_opt(
-                filtered,
-                page,
-                limit,
+                filtered, page, limit,
             ))
         }
         "get_active_extensions" => {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-            let active = SourceService::get_active_extensions(&conn)
-                .map_err(|e| e.to_string())?;
+            let active = SourceService::get_active_extensions(&conn).map_err(|e| e.to_string())?;
             let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
             let result: Vec<Value> = active
                 .iter()
@@ -139,8 +137,10 @@ pub(crate) async fn dispatch(
                 return Ok(Value::Null);
             }
             if extension_id.starts_with("aidoku:") {
-                crate::commands::extensions::repositories::uninstall_aidoku_extension(&extension_id)
-                    .map_err(|e| e.to_string())?;
+                crate::commands::extensions::repositories::uninstall_aidoku_extension(
+                    &extension_id,
+                )
+                .map_err(|e| e.to_string())?;
                 crate::extension::ExtensionHandler::invalidate().await;
                 return Ok(Value::Null);
             }
@@ -173,7 +173,8 @@ pub(crate) async fn dispatch(
                 };
                 let (source, allow_adult) = {
                     let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
-                    let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
+                    let sources =
+                        SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
                     let source = sources
                         .into_iter()
                         .find(|s| s.source_link.starts_with(prefix))
@@ -217,20 +218,17 @@ pub(crate) async fn dispatch(
             let stored = {
                 let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
                 let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
-                sources
-                    .iter()
-                    .find_map(|source| {
-                        let loaded = SourceService::get_loaded_extensions(&conn, source.id)
-                            .unwrap_or_default();
-                        loaded
-                            .into_iter()
-                            .find(|e| {
-                                let id = e.extension_id.as_deref().unwrap_or("");
-                                id.trim_start_matches("tachiyomi:").to_lowercase()
-                                    == normalized_target
-                            })
-                            .map(|ext| (ext, source.clone()))
-                    })
+                sources.iter().find_map(|source| {
+                    let loaded =
+                        SourceService::get_loaded_extensions(&conn, source.id).unwrap_or_default();
+                    loaded
+                        .into_iter()
+                        .find(|e| {
+                            let id = e.extension_id.as_deref().unwrap_or("");
+                            id.trim_start_matches("tachiyomi:").to_lowercase() == normalized_target
+                        })
+                        .map(|ext| (ext, source.clone()))
+                })
             };
 
             if let Some((ext, source)) = stored {
@@ -286,13 +284,9 @@ pub(crate) async fn dispatch(
                                 .map(unwrap_manifest_url)
                                 .and_then(|value| resolve_cover_url(&source.source_link, &value))
                                 .or_else(|| {
-                                    entry
-                                        .icon
-                                        .as_deref()
-                                        .map(unwrap_manifest_url)
-                                        .and_then(|value| {
-                                            resolve_cover_url(&source.source_link, &value)
-                                        })
+                                    entry.icon.as_deref().map(unwrap_manifest_url).and_then(
+                                        |value| resolve_cover_url(&source.source_link, &value),
+                                    )
                                 })
                                 .unwrap_or_default();
                         }
@@ -319,6 +313,9 @@ pub(crate) async fn dispatch(
 
             Err(format!("Extension not found: {extension_id}"))
         }
-        _ => Err(format!("Unknown sources operation: {operation}", operation = operation)),
+        _ => Err(format!(
+            "Unknown sources operation: {operation}",
+            operation = operation
+        )),
     }
 }

@@ -56,7 +56,7 @@ pub async fn run(
         COUNTER.fetch_add(1, Ordering::Relaxed)
     );
 
-    let (source_link, mut targets) = {
+    let (source_link, targets) = {
         let conn = match DbConn::get(&account.pool) {
             Ok(conn) => conn,
             Err(e) => {
@@ -76,26 +76,33 @@ pub async fn run(
             }
         };
         let targets: Vec<String> = if extension_id == "all" {
-            SourceService::get_active_extensions(&conn)
+            SourceService::get_running_extensions(&conn)
                 .map_err(|e| e.to_string())
                 .unwrap_or_default()
-                .into_iter()
-                .filter_map(|ext| ext.extension_id)
-                .collect()
         } else {
-            vec![extension_id.to_string()]
+            let running = SourceService::get_running_extensions(&conn)
+                .map_err(|e| e.to_string())
+                .unwrap_or_default();
+            let normalized = extension_id
+                .trim()
+                .trim_start_matches("tachiyomi:")
+                .trim_start_matches("mihon:")
+                .to_string();
+            if !running.iter().any(|id| id == &normalized) {
+                hub().send_to_conn(
+                    conn_id,
+                    ServerFrame::error(
+                        None,
+                        "search_failed",
+                        "Extension is not active in an active source",
+                    ),
+                );
+                return search_id;
+            }
+            vec![normalized]
         };
         (source.source_link, targets)
     };
-
-    if extension_id == "all" {
-        for source in wzread_core::suwayomi::installed_sources().await.unwrap_or_default() {
-            let id = source.id.to_string();
-            if !targets.contains(&id) {
-                targets.push(id);
-            }
-        }
-    }
 
     if targets.is_empty() {
         hub().send_to_conn(

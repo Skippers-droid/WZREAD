@@ -398,20 +398,8 @@ pub async fn theme_safe_mode() -> Result<bool, String> {
     Ok(is_safe_mode())
 }
 
-pub async fn pick_theme_folder() -> Result<Option<String>, String> {
-    #[cfg(not(target_os = "android"))]
-    {
-        use rfd::FileDialog;
-        let folder = FileDialog::new()
-            .set_title("Choose custom theme folder")
-            .pick_folder();
-        return Ok(folder.map(|p| p.to_string_lossy().to_string()));
-    }
-    #[cfg(target_os = "android")]
-    {
-        tracing::warn!("pick_theme_folder not supported on Android");
-        return Ok(None);
-    }
+pub fn theme_folder_from_path(path: String) -> String {
+    path
 }
 
 pub async fn list_custom_themes(dir: String) -> Result<Value, String> {

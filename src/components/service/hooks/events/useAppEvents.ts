@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { socket } from '~/api/socket';
 
-export type AppEventType = 'save_comic' | 'created_tags' | 'reading_history' | 'extension_search_result' | 'extension_search_done' | 'comic_updated';
+export type AppEventType = 'save_comic' | 'created_tags' | 'reading_history' | 'extension_search_result' | 'extension_search_done' | 'comic_updated' | 'library.updated';
 
 export async function invokeEvent<T>(operation: string, payload: unknown = null, timeoutMs?: number): Promise<T> {
   try {
@@ -40,7 +40,7 @@ let subscribePromise: Promise<any> | null = null;
 function ensureSubscribed(): Promise<any> {
   if (!subscribePromise) {
     subscribePromise = invokeEvent('subscribe', {
-      types: ['save_comic', 'created_tags', 'reading_history', 'comic_updated'],
+      types: ['save_comic', 'created_tags', 'reading_history', 'comic_updated', 'library.updated'],
     }).catch((error) => {
       subscribePromise = null;
       throw error;

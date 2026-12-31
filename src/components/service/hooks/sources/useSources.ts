@@ -51,6 +51,7 @@ export function fetchSourceExtensions(
   search?: string,
   kind?: string,
   nsfw?: boolean,
+  source_id?: number,
 ): Promise<any> {
   return invokeEvent<any>('get_source_extensions', {
     page,
@@ -58,6 +59,7 @@ export function fetchSourceExtensions(
     search,
     kind,
     nsfw,
+    source_id: source_id ?? null,
   });
 }
 
@@ -67,33 +69,6 @@ export function fetchExtensionById(extensionId: string): Promise<any> {
 
 export function fetchActiveExtensions(): Promise<any> {
   return invokeEvent<any>('get_active_extensions', {});
-}
-
-export async function fetchAllExtensions(limit = 100): Promise<{
-  extensions: any[];
-  total: number;
-}> {
-  let page = 1;
-  let total = 0;
-  let totalPages = 1;
-  const merged: any[] = [];
-  const seen = new Set<string>();
-
-  while (page <= totalPages) {
-    const result = await fetchSourceExtensions(page, limit);
-    const pageItems: any[] = result?.extensions ?? [];
-    total = result?.total ?? pageItems.length;
-    totalPages = result?.total_pages ?? 1;
-    for (const ext of pageItems) {
-      if (!seen.has(ext.id)) {
-        seen.add(ext.id);
-        merged.push(ext);
-      }
-    }
-    page += 1;
-  }
-
-  return { extensions: merged, total };
 }
 
 export function setActiveExtension(extension_id: string, is_active: boolean): Promise<void> {

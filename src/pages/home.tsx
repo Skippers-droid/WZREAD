@@ -15,6 +15,7 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { activateAccount, getStoredAccount } from '~/api/account';
+import { apiFetch, isTauriRuntime, rawTauriInvoke } from '~/api/runtime';
 
 export interface AccountInfo {
   id: number;
@@ -34,6 +35,17 @@ function resolveAvatar(avatar: string, dataDir: string | null): string {
     return dataDir ? convertFileSrc(`${dataDir}/${avatar}`) : dicebearUrl('profile');
   }
   return dicebearUrl(avatar);
+}
+
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',');
+  const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 }
 
 const HEADING_WORDS = ['reading', 'watching'];
@@ -106,6 +118,7 @@ export function Home() {
   const [stored, setStored] = useState(() => getStoredAccount());
   const [checkingSession, setCheckingSession] = useState(() => Boolean(getStoredAccount()));
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarFileRef = useRef<File | null>(null);
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -175,6 +188,7 @@ export function Home() {
     setName('');
     setPassword('');
     setAvatarDataUrl(null);
+    avatarFileRef.current = null;
     setError(null);
   };
 
@@ -191,6 +205,7 @@ export function Home() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        avatarFileRef.current = file;
         setAvatarDataUrl(reader.result);
         setError(null);
       }
@@ -216,10 +231,31 @@ export function Home() {
       let avatar = result.avatar;
       if (avatarDataUrl) {
         try {
-          const updated = await invoke<{ avatar: string }>('accounts_set_avatar', {
-            session: result.session,
-            data_base64: avatarDataUrl,
-          });
+          let updated: { avatar: string };
+          if (isTauriRuntime()) {
+            updated = await rawTauriInvoke<{ avatar: string }>('accounts_set_avatar', {
+              session: result.session,
+              data_base64: avatarDataUrl,
+            });
+          } else {
+            const body = avatarFileRef.current
+              ? await avatarFileRef.current.arrayBuffer()
+              : dataUrlToBytes(avatarDataUrl);
+            const response = await apiFetch(
+              '/api/upload/avatar',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: new Blob([body]),
+              },
+              { session: result.session },
+            );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              throw new Error(data?.error || 'Could not save the profile image');
+            }
+            updated = data as { avatar: string };
+          }
           avatar = updated.avatar;
         } catch (err) {
           setError((err as Error)?.message || 'Could not save the profile image');

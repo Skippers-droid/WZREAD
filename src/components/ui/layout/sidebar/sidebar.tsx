@@ -15,6 +15,7 @@ import LibraryIcon from '@mui/icons-material/CollectionsBookmark'
 import SearchIcon from '@mui/icons-material/Search'
 import SettingsIcon from '@mui/icons-material/Settings'
 import WidgetsIcon from '@mui/icons-material/Widgets'
+import BarChartIcon from '@mui/icons-material/BarChart'
 import { ThemeSlot } from '~/components/ui/theme/ThemeSlot'
 import { useThemePack } from '~/components/theme/ThemePack'
 
@@ -117,6 +118,7 @@ export function Sidebar() {
         {[
                   { to: '/library', icon: <LibraryIcon />, dataUi: 'nav.item.library' },
                   { to: '/browse', icon: <SearchIcon />, dataUi: 'nav.item.browse' },
+                  { to: '/statistics', icon: <BarChartIcon />, dataUi: 'nav.item.statistics' },
                   { to: '/settings', icon: <SettingsIcon />, dataUi: 'nav.item.settings' },
                 ].map((item) => (
           <ListItemButton
@@ -205,6 +207,22 @@ export function Sidebar() {
               >
                 <ListItemIcon sx={iconSx(isActive('/browse'))}>
                   <SearchIcon />
+                </ListItemIcon>
+              </ListItemButton>
+            </Tooltip>
+          </ListItem>
+
+          <ListItem disablePadding sx={{ mb: 1 }}>
+            <Tooltip title="Statistics" placement="right">
+              <ListItemButton
+                component={Link}
+                to="/statistics"
+                data-ui="nav.item.statistics"
+                selected={isActive('/statistics')}
+                sx={itemSx(isActive('/statistics'))}
+              >
+                <ListItemIcon sx={iconSx(isActive('/statistics'))}>
+                  <BarChartIcon />
                 </ListItemIcon>
               </ListItemButton>
             </Tooltip>
