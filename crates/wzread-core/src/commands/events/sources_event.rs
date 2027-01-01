@@ -9,7 +9,7 @@ use crate::db::{DbConn, DbPool};
 use crate::extension::bus::ExtensionBus;
 use crate::extension::loader::{fetch_manifest, find_extension_in_manifest, unwrap_manifest_url};
 use crate::services::SourceService;
-use wzsource::models::normalize_extension_kind;
+use wzsource::core::models::normalize_extension_kind;
 
 fn resolve_cover_url(source_link: &str, raw: &str) -> Option<String> {
     let value = raw.trim();

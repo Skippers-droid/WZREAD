@@ -443,7 +443,7 @@ async fn stream_resource(
         _ => None,
     };
     let header_list: Vec<(String, String)> = resource.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let response = match wzsource::net::open_stream(
+    let response = match wzsource::core::net::open_stream(
         "media",
         &resource.url,
         &header_list,

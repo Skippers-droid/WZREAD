@@ -2,7 +2,7 @@ pub mod abi;
 pub mod host;
 pub mod package;
 
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 use crate::compat::{
     unsupported, BookInfo, Capabilities, ChapterInfo, EngineKind, ListItem, PageResult,
     SourceError, SourceFuture, SourceId, SourceResult, SourceRuntime,
@@ -59,7 +59,7 @@ pub struct AidokuRuntime {
 
 impl AidokuRuntime {
     pub fn new_default() -> Self {
-        Self::new(crate::paths::extensions_dir().unwrap_or_default())
+        Self::new(crate::core::paths::extensions_dir().unwrap_or_default())
     }
 
     pub fn new(extensions_dir: PathBuf) -> Self {

@@ -801,12 +801,12 @@ async fn h_legacy_data_import(_ctx: &Ctx, input: SessionInput) -> Result<Value, 
 }
 
 async fn h_cloudflare_store_cookies(_ctx: &Ctx, input: CloudflareCookiesInput) -> Result<Value, String> {
-    wzsource::http_proxy::cloudflare_store_cookies(input.extension_id, input.domain, input.cookies)?;
+    wzsource::http::proxy::cloudflare_store_cookies(input.extension_id, input.domain, input.cookies)?;
     Ok(Value::Null)
 }
 
 async fn h_cloudflare_get_cookies(_ctx: &Ctx, input: CloudflareDomainInput) -> Result<Value, String> {
-    let cookies = wzsource::http_proxy::cloudflare_get_cookies(input.extension_id, input.domain)?;
+    let cookies = wzsource::http::proxy::cloudflare_get_cookies(input.extension_id, input.domain)?;
     Ok(json!(cookies))
 }
 

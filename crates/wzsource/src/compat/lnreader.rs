@@ -1,4 +1,4 @@
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 use crate::compat::{
     unsupported, BookInfo, Capabilities, EngineKind, PageResult, SourceFuture, SourceId,
     SourceResult, SourceRuntime,
@@ -40,7 +40,7 @@ pub struct LnReaderRuntime {
 
 impl LnReaderRuntime {
     pub fn new_default() -> Self {
-        Self::new(crate::paths::extensions_dir().unwrap_or_default())
+        Self::new(crate::core::paths::extensions_dir().unwrap_or_default())
     }
 
     pub fn new(extensions_dir: PathBuf) -> Self {
@@ -84,7 +84,7 @@ impl LnReaderRuntime {
             }
         }
         let meta = self.metadata(native_id)?;
-        let body = crate::net::fetch_simple(&meta.url, crate::net::MAX_RESPONSE_BYTES)
+        let body = crate::core::net::fetch_simple(&meta.url, crate::core::net::MAX_RESPONSE_BYTES)
             .await
             .map_err(|e| SourceError::Other(format!("Failed to load LNReader plugin: {}", e)))?;
         let plugin_source = String::from_utf8_lossy(&body).to_string();
@@ -145,7 +145,7 @@ impl LnReaderRuntime {
     ) -> SourceResult<Value> {
         let native = src.native_id();
         let script = self.script_for(&native).await?;
-        let bridge = crate::bridge::get_js_bridge()
+        let bridge = crate::core::bridge::get_js_bridge()
             .ok_or_else(|| SourceError::Other("Extension bridge not initialized".into()))?;
         let extension_id = format!("lnreader:{}", native);
         bridge

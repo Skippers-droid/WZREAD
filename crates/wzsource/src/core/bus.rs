@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::bridge::get_js_bridge;
+use super::bridge::get_js_bridge;
 use std::sync::Arc;
 
 const RPC_CACHE_TTL: Duration = Duration::from_secs(120);
@@ -83,7 +83,7 @@ impl ExtensionBus {
         let bridge = get_js_bridge()
             .ok_or_else(|| anyhow::anyhow!("Extension bridge not initialized"))?;
 
-        let js_dir = crate::paths::extensions_dir().unwrap_or_else(|| self.js_dir.clone());
+        let js_dir = super::paths::extensions_dir().unwrap_or_else(|| self.js_dir.clone());
         let ext_dir = js_dir.join(extension_id);
         let index_path = ext_dir.join("index.cjs");
         let legacy_path = ext_dir.join(format!("{}.cjs", extension_id));

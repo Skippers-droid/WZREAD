@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::collections::HashMap;
 
-use crate::models::ExtensionInfo;
+use super::models::ExtensionInfo;
 
 fn normalize_id(s: &str) -> String {
     s.trim().to_lowercase()

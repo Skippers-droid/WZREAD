@@ -302,7 +302,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
     }
 
     let bus = app.state::<Arc<ExtensionBus>>().inner().clone();
-    wzsource::bus::set_global_bus(bus.clone());
+    wzsource::core::bus::set_global_bus(bus.clone());
     start_sync_bus();
     start_update_check_task(bus.clone());
     crate::commands::extension_update::start_auto_update_task();

@@ -9,7 +9,7 @@ use rquickjs::{Context, Function, Runtime};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::bridge::{BridgeFuture, JsBridge};
+use super::bridge::{BridgeFuture, JsBridge};
 
 const WORKER_COUNT: usize = 2;
 const MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
@@ -286,7 +286,7 @@ fn native_fetch(extension_id: &str, url: &str, method: &str, headers_json: &str,
     } else {
         Some(body.as_bytes().to_vec())
     };
-    match crate::net::fetch_blocking(
+    match super::net::fetch_blocking(
         extension_id,
         parsed_method,
         url,

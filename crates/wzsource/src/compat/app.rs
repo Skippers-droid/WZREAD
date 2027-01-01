@@ -1,7 +1,7 @@
 use crate::compat::value::{value_to_json, Value};
 use anyhow::Result;
 use serde_json::{json, Value as JsonValue};
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 use crate::compat::cjs::{
     book_info_from_value, chapter_from_value, chapter_images_from_value,
     episode_streams_from_value, list_item_from_value, novel_chapter_from_value,

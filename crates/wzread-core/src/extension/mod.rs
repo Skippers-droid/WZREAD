@@ -6,13 +6,13 @@ mod manga_ops;
 pub mod provider;
 
 pub use wzsource::helpers;
-pub use wzsource::http_proxy;
+pub use wzsource::http::proxy as http_proxy;
 pub use wzsource::loader;
-pub use wzsource::validation::{self, validate_manga_info_request};
-pub use wzsource::worker::{self, DownloadWorker, WorkerManager};
+pub use wzsource::core::validation::{self, validate_manga_info_request};
+pub use wzsource::core::worker::{self, DownloadWorker, WorkerManager};
 
 pub use handler::ExtensionHandler;
-pub use wzsource::bus::ExtensionBus;
+pub use wzsource::core::bus::ExtensionBus;
 
 struct WzSecureStore;
 

@@ -1,4 +1,4 @@
-use crate::models::{Manifest, ManifestExtension};
+use super::models::{Manifest, ManifestExtension};
 use anyhow::Result;
 use reqwest;
 use std::collections::HashMap;

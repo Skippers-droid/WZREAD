@@ -669,6 +669,8 @@ fn is_host_class(class_name: &str) -> bool {
         || class.starts_with("okhttp3.")
         || class.starts_with("okio.")
         || class.starts_with("wzread.host.")
+        || class.starts_with("eu.kanade.tachiyomi.")
+        || class.starts_with("eu.kanade.mihon.")
 }
 
 fn bool_value(value: bool) -> Value {

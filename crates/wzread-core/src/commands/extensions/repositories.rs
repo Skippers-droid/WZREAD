@@ -105,7 +105,7 @@ pub async fn detect_source_link(link: &str) -> String {
     {
         return trimmed.to_string();
     }
-    let Ok(bytes) = wzsource::net::fetch_simple(trimmed, 8 * 1024 * 1024).await else {
+    let Ok(bytes) = wzsource::core::net::fetch_simple(trimmed, 8 * 1024 * 1024).await else {
         return trimmed.to_string();
     };
     match manifest_source_kind(&bytes) {
@@ -163,7 +163,7 @@ pub async fn fetch_lnreader_entries(link: &str) -> Result<Vec<LnReaderEntry>> {
         ));
     }
     package::require_https(&url)?;
-    let bytes = wzsource::net::fetch_simple(&url, 8 * 1024 * 1024).await?;
+    let bytes = wzsource::core::net::fetch_simple(&url, 8 * 1024 * 1024).await?;
     serde_json::from_slice(&bytes).map_err(|e| anyhow!("Invalid LNReader plugin list: {}", e))
 }
 
@@ -302,7 +302,7 @@ pub async fn aidoku_catalog_entries(
         tracing::warn!("Invalid Aidoku source list URL: {}", e);
         e.to_string()
     })?;
-    let bytes = wzsource::net::fetch_simple(&url, 4 * 1024 * 1024)
+    let bytes = wzsource::core::net::fetch_simple(&url, 4 * 1024 * 1024)
         .await
         .map_err(|e| {
             tracing::warn!("Failed to fetch Aidoku source list: {}", e);
@@ -354,7 +354,7 @@ pub async fn install_aidoku_extension(
         source_link.ok_or_else(|| anyhow!("No Aidoku source is configured for this extension"))?;
     let url = aidoku_manifest_url(link);
     package::require_https(&url)?;
-    let bytes = wzsource::net::fetch_simple(&url, 4 * 1024 * 1024).await?;
+    let bytes = wzsource::core::net::fetch_simple(&url, 4 * 1024 * 1024).await?;
     let body = String::from_utf8_lossy(&bytes);
     let entries = package::parse_source_list(&body, &url)?;
     let entry = entries
@@ -675,7 +675,7 @@ pub async fn install_compat_extension(
         )
     })?;
     package::require_https(&artifact_url)?;
-    let bytes = wzsource::net::fetch_simple(&artifact_url, 64 * 1024 * 1024).await?;
+    let bytes = wzsource::core::net::fetch_simple(&artifact_url, 64 * 1024 * 1024).await?;
     if let Some(expected) = entry.sha256.as_deref().filter(|value| {
         value.len() == 64 && value.chars().all(|character| character.is_ascii_hexdigit())
     }) {
@@ -839,7 +839,7 @@ pub async fn aidoku_extension_info(
 ) -> Result<Value> {
     let url = aidoku_manifest_url(source_link);
     package::require_https(&url)?;
-    let bytes = wzsource::net::fetch_simple(&url, 4 * 1024 * 1024).await?;
+    let bytes = wzsource::core::net::fetch_simple(&url, 4 * 1024 * 1024).await?;
     let body = String::from_utf8_lossy(&bytes);
     let entries = package::parse_source_list(&body, &url)?;
     let source_id = extension_id

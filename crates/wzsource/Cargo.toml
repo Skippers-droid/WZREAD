@@ -5,7 +5,7 @@ edition = "2021"
 description = "Extension core support for WZRead"
 
 [dependencies]
-tokio = { version = "1.0", features = ["sync", "time", "macros", "rt"] }
+tokio = { version = "1.0", features = ["sync", "time", "macros", "rt", "rt-multi-thread"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 anyhow = "1.0"
@@ -19,7 +19,6 @@ sha2 = "0.10"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 url = "2.5"
-http = "1.0"
 reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "rustls-tls", "http2", "cookies", "macos-system-configuration", "blocking"] }
 wasmi = "0.31"
 postcard = { version = "1.0", features = ["use-std"] }
@@ -32,9 +31,6 @@ rquickjs = { version = "0.9", default-features = false, features = ["futures", "
 
 [dev-dependencies]
 tokio = { version = "1.0", features = ["macros", "rt"] }
-
-[target.'cfg(not(any(target_os = "android", target_os = "linux")))'.dependencies]
-cloudscraper-rs = "0.3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 rquickjs = { version = "0.9", default-features = false, features = ["futures", "classes", "bindgen"] }

@@ -51,7 +51,7 @@ fn source_id(extension_id: &str) -> SourceId {
 }
 
 pub fn invalidate_provider_cache() {
-    wzsource::cache::invalidate_all();
+    wzsource::core::cache::invalidate_all();
 }
 
 pub async fn browse(source: &str, kind: &str, page: i64, query: Option<&str>) -> Result<Value> {

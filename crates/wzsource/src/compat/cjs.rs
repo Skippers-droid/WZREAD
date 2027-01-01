@@ -1,10 +1,10 @@
-use crate::bus::ExtensionBus;
+use crate::core::bus::ExtensionBus;
 use crate::compat::{
     SourceFuture, SourceId, SourceResult, SourceRuntime, EngineKind,
 };
-use crate::models::ChapterImagesResult;
+use crate::core::models::ChapterImagesResult;
 use crate::compat::{BookInfo, Capabilities, SourceError, ChapterInfo, ListItem, PageResult};
-use crate::models::{EpisodeStream, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{EpisodeStream, EpisodeStreamsResult, NovelChapterResult};
 use serde_json::{json, Value};
 use std::sync::Arc;
 

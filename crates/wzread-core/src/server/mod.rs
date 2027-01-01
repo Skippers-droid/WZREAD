@@ -123,7 +123,7 @@ fn register_extension_transport() {
 
 struct ServerEventSink;
 
-impl wzsource::events::EventSink for ServerEventSink {
+impl wzsource::core::events::EventSink for ServerEventSink {
     fn emit(&self, event: &str, payload: &serde_json::Value) {
         if event == "app:event" {
             push_app_event(payload.clone());
@@ -138,7 +138,7 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
     if let Some(data) = config.data.clone() {
         std::fs::create_dir_all(&data)
             .map_err(|e| format!("Cannot create data directory {}: {}", data.display(), e))?;
-        wzsource::paths::set_app_data_dir(data);
+        wzsource::core::paths::set_app_data_dir(data);
     }
     if let Err(e) = crate::accounts::init() {
         return Err(format!("Failed to initialize system database: {:#}", e));
@@ -152,10 +152,10 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
     if CONTEXT.set(ServerCtx { bus: bus.clone() }).is_err() {
         return Err("Server context already initialized".to_string());
     }
-    wzsource::bus::set_global_bus(bus.clone());
+    wzsource::core::bus::set_global_bus(bus.clone());
     crate::extension::init_runtime_bridges();
-    wzsource::bridge::set_js_bridge(Arc::new(wzsource::embedded::EmbeddedBridge::new()));
-    wzsource::events::set_event_sink(Box::new(ServerEventSink));
+    wzsource::core::bridge::set_js_bridge(Arc::new(wzsource::core::embedded::EmbeddedBridge::new()));
+    wzsource::core::events::set_event_sink(Box::new(ServerEventSink));
 
     let generated_token = config
         .admin_token

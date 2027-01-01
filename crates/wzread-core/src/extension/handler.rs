@@ -110,7 +110,7 @@ impl ExtensionHandler {
         }
         ExtensionBus::invalidate_cache();
         crate::extension::provider::invalidate_provider_cache();
-        wzsource::cache::invalidate_all();
+        wzsource::core::cache::invalidate_all();
     }
 
     pub async fn invalidate() {

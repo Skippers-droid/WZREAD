@@ -1,5 +1,5 @@
 use crate::compat::host::{HttpRequest, HttpResponse, HttpTransport, ReqwestHost};
-use crate::http_proxy::{extension_fetch, FetchOpts};
+use crate::http::proxy::{extension_fetch, FetchOpts};
 use anyhow::{Context, Result};
 use base64::Engine;
 use std::collections::HashMap;

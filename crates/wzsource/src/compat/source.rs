@@ -5,7 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{OnceLock, RwLock};
 
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ListItem {

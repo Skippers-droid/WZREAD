@@ -104,9 +104,9 @@ pub async fn extension_fetch(
     id: String,
     extension_id: String,
     url: String,
-    opts: Option<wzsource::http_proxy::FetchOpts>,
-) -> Result<wzsource::http_proxy::FetchResult, wzsource::http_proxy::FetchError> {
-    wzsource::http_proxy::extension_fetch(id, extension_id, url, opts)
+    opts: Option<wzsource::http::proxy::FetchOpts>,
+) -> Result<wzsource::http::proxy::FetchResult, wzsource::http::proxy::FetchError> {
+    wzsource::http::proxy::extension_fetch(id, extension_id, url, opts)
 }
 
 #[tauri::command]

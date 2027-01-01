@@ -293,7 +293,7 @@ fn page_bytes_mime(bytes: &[u8]) -> Option<&'static str> {
 async fn get_page_bytes(pool: &DbPool, payload: &Value) -> Result<Value, String> {
     let url = req_str(payload, "url");
     let parsed = url::Url::parse(&url).map_err(|e| format!("Invalid page URL: {}", e))?;
-    wzsource::net::validate_public_url(&url)
+    wzsource::core::net::validate_public_url(&url)
         .await
         .map_err(|e| e.to_string())?;
     if parsed.scheme() != "https" {
@@ -328,7 +328,7 @@ async fn get_page_bytes(pool: &DbPool, payload: &Value) -> Result<Value, String>
             if next.scheme() != "https" {
                 return Err("Redirects to non-https URLs are not allowed".to_string());
             }
-            wzsource::net::validate_public_url(next.as_str())
+            wzsource::core::net::validate_public_url(next.as_str())
                 .await
                 .map_err(|e| e.to_string())?;
             current = next;

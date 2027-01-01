@@ -187,7 +187,7 @@ fn emit_site_violation(extension_id: &str, url: &str, allowed: &[String]) {
             extension_id, url, allowed
         ),
     });
-    crate::events::emit("extension-site-violation", &payload);
+    crate::core::events::emit("extension-site-violation", &payload);
     warn!(
         "[extension-site-violation] extension={} url={} allowed={:?}",
         extension_id, url, allowed
@@ -364,82 +364,72 @@ fn reason_phrase(status: u16) -> String {
 
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
 async fn send(
-    extension_id: &str,
+    _extension_id: &str,
     method: &str,
     url: &str,
     opts: &FetchOpts,
 ) -> Result<RawResponse, FetchError> {
-    use cloudscraper_rs::CloudScraperBuilder;
     use tokio::time::timeout;
-    use url::Url;
 
-    let wants_json = opts
-        .headers
-        .as_ref()
-        .and_then(|h| {
-            h.get("Content-Type")
-                .or_else(|| h.get("content-type"))
-                .or_else(|| h.get("CONTENT-TYPE"))
-        })
-        .map(|v| v.to_ascii_lowercase().contains("json"))
-        .unwrap_or(false);
-
-    let scraper = if wants_json {
-        CloudScraperBuilder::new()
-            .with_content_type("application/json".to_string())
-            .disable_metrics()
-            .disable_performance_monitoring()
+    static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let client = HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .cookie_store(true)
+            .user_agent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+            )
             .build()
-            .map_err(|e| FetchError::Other {
-                message: e.to_string(),
-            })?
-    } else {
-        CloudScraperBuilder::new()
-            .disable_metrics()
-            .disable_performance_monitoring()
-            .build()
-            .map_err(|e| FetchError::Other {
-                message: e.to_string(),
-            })?
-    };
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
 
-    let parsed = Url::parse(url).map_err(|e| FetchError::Other {
-        message: format!("Invalid URL '{url}': {e}"),
-    })?;
-    let method = http::Method::from_bytes(method.as_bytes()).map_err(|e| FetchError::Other {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| FetchError::Other {
         message: format!("Invalid HTTP method for {url}: {e}"),
     })?;
-    let body = opts.body.as_ref().map(|b| b.clone().into_bytes());
+    let timeout_duration = Duration::from_millis(opts.timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000));
 
-    if let Ok(guard) = cf_cookies().lock() {
-        if let Some(domain_map) = guard.get(parsed.domain().unwrap_or("")) {
-            if let Some(entry) = domain_map.get(extension_id) {
-                if entry.created_at.elapsed().unwrap_or(Duration::ZERO)
-                    > Duration::from_secs(COOKIE_TTL_SECS)
-                {
-                } else {
-                    for cookie in &entry.cookies {
-                        let _ = scraper.set_cookie(&parsed, cookie);
-                    }
-                }
-            }
+    let mut request = client.request(method, url).timeout(timeout_duration);
+
+    if let Some(headers) = &opts.headers {
+        for (name, value) in headers {
+            let Ok(name) = reqwest::header::HeaderName::from_bytes(name.as_bytes()) else {
+                continue;
+            };
+            let Ok(value) = reqwest::header::HeaderValue::from_str(value) else {
+                continue;
+            };
+            request = request.header(name, value);
         }
     }
 
-    let timeout_ms = opts.timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000);
-    let timeout_duration = Duration::from_millis(timeout_ms);
+    if let Some(body) = &opts.body {
+        request = request.body(body.clone());
+    }
 
-    let response = timeout(timeout_duration, scraper.request(method, parsed, body))
+    let response = timeout(timeout_duration, request.send())
         .await
         .map_err(|_| FetchError::Other {
-            message: format!("Request to {url} timed out after {timeout_ms}ms"),
+            message: format!("Request to {url} timed out after {}ms", timeout_duration.as_millis()),
         })?
         .map_err(|e| FetchError::Other {
             message: format!("Request to {url} failed: {e}"),
         })?;
 
-    let status = response.status();
-    let headers = header_map_to_plain(response.headers());
+    let status = response.status().as_u16();
+    let final_url = response.url().to_string();
+    let headers: HashMap<String, String> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                value
+                    .to_str()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|_| String::from_utf8_lossy(value.as_bytes()).into_owned()),
+            )
+        })
+        .collect();
 
     if let Some(len) = headers
         .get("content-length")
@@ -452,28 +442,28 @@ async fn send(
         }
     }
 
-    let body = response.bytes().await.to_vec();
+    let body = response
+        .bytes()
+        .await
+        .map_err(|e| FetchError::Other {
+            message: format!("Failed to read response body: {e}"),
+        })?
+        .to_vec();
     if body.len() as u64 > MAX_BODY_BYTES {
         return Err(FetchError::Other {
             message: format!("Response body too large: {} bytes (max {})", body.len(), MAX_BODY_BYTES),
         });
     }
-    let final_url = response.url().to_string();
 
     if status == 403 {
         if let Some(cf_mitigated) = headers.get("cf-mitigated") {
             if cf_mitigated == "challenge" {
-                return Err(FetchError::CloudflareChallenge {
-                    url: final_url.clone(),
-                });
+                return Err(FetchError::CloudflareChallenge { url: final_url });
             }
         }
-        if let Some(text) = String::from_utf8(body.clone()).ok() {
-            if text.contains("challenge-platform") || text.contains("Enable JavaScript and cookies")
-            {
-                return Err(FetchError::CloudflareChallenge {
-                    url: final_url.clone(),
-                });
+        if let Ok(text) = String::from_utf8(body.clone()) {
+            if text.contains("challenge-platform") || text.contains("Enable JavaScript and cookies") {
+                return Err(FetchError::CloudflareChallenge { url: final_url });
             }
         }
     }
@@ -484,27 +474,6 @@ async fn send(
         body,
         url: final_url,
     })
-}
-
-#[cfg(not(target_os = "android"))]
-fn header_map_to_plain(headers: &http::HeaderMap) -> HashMap<String, String> {
-    let mut out: HashMap<String, String> = HashMap::new();
-    for (name, value) in headers.iter() {
-        let value = value
-            .to_str()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|_| String::from_utf8_lossy(value.as_bytes()).into_owned());
-        match out.get_mut(name.as_str()) {
-            Some(existing) => {
-                existing.push_str(", ");
-                existing.push_str(&value);
-            }
-            None => {
-                out.insert(name.as_str().to_string(), value);
-            }
-        }
-    }
-    out
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]

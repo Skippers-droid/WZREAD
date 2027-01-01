@@ -138,7 +138,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 extension_id: worker.extension_id.clone(),
                 warning,
             };
-            crate::events::emit("download-warning", &event);
+            super::events::emit("download-warning", &event);
         }
     }
 
@@ -149,7 +149,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 extension_id: worker.extension_id.clone(),
                 message: worker.message.clone(),
             };
-            crate::events::emit("download-started", &event);
+            super::events::emit("download-started", &event);
             let update = WorkerStatusUpdate {
                 worker_id: worker.id,
                 extension_id: worker.extension_id,
@@ -158,7 +158,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 completed: worker.completed,
                 error: worker.error,
             };
-            crate::events::emit("extension-download-status", &update);
+            super::events::emit("extension-download-status", &update);
         }
     }
 
@@ -169,7 +169,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 extension_id: worker.extension_id.clone(),
                 message: worker.message.clone(),
             };
-            crate::events::emit("download-completed", &event);
+            super::events::emit("download-completed", &event);
             let update = WorkerStatusUpdate {
                 worker_id: worker.id,
                 extension_id: worker.extension_id,
@@ -178,7 +178,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 completed: worker.completed,
                 error: worker.error,
             };
-            crate::events::emit("extension-download-status", &update);
+            super::events::emit("extension-download-status", &update);
         }
     }
 
@@ -189,7 +189,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 extension_id: worker.extension_id.clone(),
                 error: error.clone(),
             };
-            crate::events::emit("download-failed", &event);
+            super::events::emit("download-failed", &event);
             let update = WorkerStatusUpdate {
                 worker_id: worker.id,
                 extension_id: worker.extension_id,
@@ -198,7 +198,7 @@ async fn emit_warning_event(&self, worker_id: &str, warning: String) {
                 completed: true,
                 error: Some(error),
             };
-            crate::events::emit("extension-download-status", &update);
+            super::events::emit("extension-download-status", &update);
         }
     }
 

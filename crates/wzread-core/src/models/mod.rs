@@ -9,4 +9,4 @@ pub use download::*;
 pub use history::*;
 pub use settings::*;
 pub use source::*;
-pub use wzsource::models::*;
+pub use wzsource::core::models::*;

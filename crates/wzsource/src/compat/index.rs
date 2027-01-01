@@ -108,7 +108,7 @@ pub async fn fetch_extension_index_async(
     max_bytes: usize,
 ) -> Result<Vec<ExtensionDescriptor>> {
     crate::compat::host::validate_url(url, false)?;
-    let body = crate::net::fetch_simple(url, max_bytes).await?;
+    let body = crate::core::net::fetch_simple(url, max_bytes).await?;
     let body = String::from_utf8(body).context("extension index is not UTF-8")?;
     resolve_extension_index(url, &body)
 }
@@ -230,7 +230,12 @@ fn parse_extension(value: &Value) -> Result<ExtensionDescriptor> {
         .and_then(|value| u8::try_from(value).ok());
     let nsfw = object
         .get("nsfw")
-        .and_then(Value::as_bool)
+        .and_then(|value| {
+            value
+                .as_bool()
+                .or_else(|| value.as_i64().map(|v| v != 0))
+                .or_else(|| value.as_u64().map(|v| v != 0))
+        })
         .or_else(|| content_rating.map(|rating| rating >= 2))
         .unwrap_or(false);
     let source_dir = map_string_field(object, &["sourceDir", "source_dir"]);

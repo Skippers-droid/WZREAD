@@ -1,4 +1,4 @@
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 use crate::compat::aidoku::AidokuRuntime;
 use crate::compat::cjs::CjsRuntime;
 use crate::compat::lnreader::LnReaderRuntime;
@@ -64,15 +64,15 @@ impl RuntimeRegistry {
         if let Some(engine) = self.lnreader.get() {
             removed += engine.unload_idle(max_idle);
         }
-        crate::cache::global().search().prune();
-        crate::cache::global().details().prune();
-        crate::cache::global().chapters().prune();
-        crate::cache::global().pages().prune();
+        crate::core::cache::global().search().prune();
+        crate::core::cache::global().details().prune();
+        crate::core::cache::global().chapters().prune();
+        crate::core::cache::global().pages().prune();
         removed
     }
 
     pub fn cjs_engine(&self) -> SourceResult<&CjsRuntime> {
-        let bus = crate::bus::global_bus()
+        let bus = crate::core::bus::global_bus()
             .ok_or_else(|| SourceError::Other("Extension bus is not configured".to_string()))?;
         Ok(self.cjs.get_or_init(|| CjsRuntime::new(bus)))
     }
@@ -106,7 +106,7 @@ impl RuntimeRegistry {
 
     fn cached<'a, T: Serialize + serde::de::DeserializeOwned + 'a>(
         &'a self,
-        cache: &'static crate::cache::TtlCache,
+        cache: &'static crate::core::cache::TtlCache,
         key: String,
         fut: SourceFuture<'a, T>,
     ) -> SourceFuture<'a, T> {
@@ -137,7 +137,7 @@ impl SourceRuntime for RuntimeRegistry {
     fn search<'a>(&'a self, src: &'a SourceId, query: &'a str) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             let key = format!("search:{}:{}", src.0, query);
-            let cache = crate::cache::global().search();
+            let cache = crate::core::cache::global().search();
             if let Some(value) = cache.get(&key) {
                 if let Ok(parsed) = serde_json::from_value::<PageResult>(value) {
                     return Ok(parsed);
@@ -155,7 +155,7 @@ impl SourceRuntime for RuntimeRegistry {
     fn popular<'a>(&'a self, src: &'a SourceId, page: i64) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             let key = format!("popular:{}:{}", src.0, page);
-            let cache = crate::cache::global().search();
+            let cache = crate::core::cache::global().search();
             if let Some(value) = cache.get(&key) {
                 if let Ok(parsed) = serde_json::from_value::<PageResult>(value) {
                     return Ok(parsed);
@@ -173,7 +173,7 @@ impl SourceRuntime for RuntimeRegistry {
     fn latest<'a>(&'a self, src: &'a SourceId, page: i64) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             let key = format!("latest:{}:{}", src.0, page);
-            let cache = crate::cache::global().search();
+            let cache = crate::core::cache::global().search();
             if let Some(value) = cache.get(&key) {
                 if let Ok(parsed) = serde_json::from_value::<PageResult>(value) {
                     return Ok(parsed);
@@ -196,7 +196,7 @@ impl SourceRuntime for RuntimeRegistry {
     ) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             let key = format!("filtered:{}:{}:{}", src.0, filter, page);
-            let cache = crate::cache::global().search();
+            let cache = crate::core::cache::global().search();
             if let Some(value) = cache.get(&key) {
                 if let Ok(parsed) = serde_json::from_value::<PageResult>(value) {
                     return Ok(parsed);
@@ -214,7 +214,7 @@ impl SourceRuntime for RuntimeRegistry {
     fn pagination<'a>(&'a self, src: &'a SourceId, page: i64) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             let key = format!("pagination:{}:{}", src.0, page);
-            let cache = crate::cache::global().search();
+            let cache = crate::core::cache::global().search();
             if let Some(value) = cache.get(&key) {
                 if let Ok(parsed) = serde_json::from_value::<PageResult>(value) {
                     return Ok(parsed);
@@ -231,7 +231,7 @@ impl SourceRuntime for RuntimeRegistry {
 
     fn manga_info<'a>(&'a self, src: &'a SourceId, book: &'a str) -> SourceFuture<'a, BookInfo> {
         self.cached(
-            crate::cache::global().details(),
+            crate::core::cache::global().details(),
             format!("book:{}:{}", src.0, book),
             self.engine(src.kind())
                 .map(|engine| Box::pin(engine.manga_info(src, book)) as SourceFuture<'a, BookInfo>)
@@ -248,7 +248,7 @@ impl SourceRuntime for RuntimeRegistry {
         per_page: i64,
     ) -> SourceFuture<'a, ChapterImagesResult> {
         self.cached(
-            crate::cache::global().pages(),
+            crate::core::cache::global().pages(),
             format!("pages:{}:{}:{}", src.0, book, ch),
             self.engine(src.kind())
                 .map(|engine| {
@@ -266,7 +266,7 @@ impl SourceRuntime for RuntimeRegistry {
         ch: &'a str,
     ) -> SourceFuture<'a, NovelChapterResult> {
         self.cached(
-            crate::cache::global().chapters(),
+            crate::core::cache::global().chapters(),
             format!("novel:{}:{}:{}", src.0, book, ch),
             self.engine(src.kind())
                 .map(|engine| {
@@ -284,7 +284,7 @@ impl SourceRuntime for RuntimeRegistry {
         ch: &'a str,
     ) -> SourceFuture<'a, EpisodeStreamsResult> {
         self.cached(
-            crate::cache::global().pages(),
+            crate::core::cache::global().pages(),
             format!("streams:{}:{}:{}", src.0, book, ch),
             self.engine(src.kind())
                 .map(|engine| {

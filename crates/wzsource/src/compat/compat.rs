@@ -4,7 +4,7 @@ use crate::compat::value::Value;
 use crate::compat::engine::execute_package;
 use crate::compat::vm::VmLimits;
 use crate::compat::Host;
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 use crate::compat::{
     BookInfo, Capabilities, EngineKind, PageResult, SourceError, SourceFuture, SourceId,
     SourceResult, SourceRuntime,

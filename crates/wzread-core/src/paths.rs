@@ -1,1 +1,1 @@
-pub use wzsource::paths::*;
+pub use wzsource::core::paths::*;

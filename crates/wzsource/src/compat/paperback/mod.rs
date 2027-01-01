@@ -1,4 +1,4 @@
-use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::core::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
 use crate::compat::{
     unsupported, BookInfo, Capabilities, ChapterInfo, EngineKind, ListItem, PageResult,
     SourceError, SourceFuture, SourceId, SourceResult, SourceRuntime,
@@ -88,7 +88,7 @@ pub fn visible_in_catalog(entry: &PaperbackSourceEntry, allow_adult: bool) -> bo
 
 pub async fn fetch_versioning(registry_url: &str) -> anyhow::Result<Vec<PaperbackSourceEntry>> {
     crate::compat::aidoku::package::require_https(registry_url)?;
-    let bytes = crate::net::fetch_simple(registry_url, 4 * 1024 * 1024).await?;
+    let bytes = crate::core::net::fetch_simple(registry_url, 4 * 1024 * 1024).await?;
     let body = String::from_utf8_lossy(&bytes);
     parse_versioning(&body, registry_url)
 }
@@ -289,7 +289,7 @@ fn native_request(url: &str, method: &str, headers_json: &str, body_b64: &str) -
     } else {
         base64::engine::general_purpose::STANDARD.decode(body_b64).ok()
     };
-    match crate::net::fetch_blocking("paperback", method_parsed, url, &header_list, body, None) {
+    match crate::core::net::fetch_blocking("paperback", method_parsed, url, &header_list, body, None) {
         Ok(fetched) => json!({
             "status": fetched.status,
             "url": fetched.url,
@@ -492,7 +492,7 @@ fn load_bundle(runtime: &PaperbackRuntime, native_id: &str) -> SourceResult<Stri
         .get("script_url")
         .and_then(|v| v.as_str())
         .ok_or_else(|| SourceError::Other("Paperback source has no script URL".to_string()))?;
-    let fetched = crate::net::fetch_blocking(
+    let fetched = crate::core::net::fetch_blocking(
         "paperback",
         reqwest::Method::GET,
         script_url,
@@ -681,7 +681,7 @@ pub struct PaperbackRuntime {
 impl PaperbackRuntime {
     pub fn new_default() -> Self {
         Self {
-            extensions_dir: crate::paths::extensions_dir().unwrap_or_default(),
+            extensions_dir: crate::core::paths::extensions_dir().unwrap_or_default(),
             allow_adult: false,
         }
     }

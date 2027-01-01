@@ -290,14 +290,14 @@ pub fn parse_source_list(body: &str, base_url: &str) -> Result<Vec<SourceListEnt
 
 pub async fn fetch_source_list(list_url: &str) -> Result<Vec<SourceListEntry>> {
     require_https(list_url)?;
-    let bytes = crate::net::fetch_simple(list_url, 4 * 1024 * 1024).await?;
+    let bytes = crate::core::net::fetch_simple(list_url, 4 * 1024 * 1024).await?;
     let body = String::from_utf8_lossy(&bytes);
     parse_source_list(&body, list_url)
 }
 
 pub async fn download_package(url: &str) -> Result<Vec<u8>> {
     require_https(url)?;
-    crate::net::fetch_simple(url, MAX_TOTAL_BYTES as usize).await
+    crate::core::net::fetch_simple(url, MAX_TOTAL_BYTES as usize).await
 }
 
 pub fn load_installed(dir: &Path, id: &str) -> Result<LoadedPackage> {

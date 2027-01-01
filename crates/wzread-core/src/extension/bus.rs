@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
 
-pub use wzsource::bus::ExtensionBus;
+pub use wzsource::core::bus::ExtensionBus;
 
 pub fn start_update_check_task(bus: Arc<ExtensionBus>) {
     crate::context::spawn(async move {
