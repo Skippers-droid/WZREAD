@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Snackbar, Alert, Slide } from '@mui/material';
+import { Snackbar, Slide } from '@mui/material';
 import type { SlideProps } from '@mui/material/Slide';
 import { useExtensionInstallingEvent } from '~/components/service/hooks/events/useAppEvents';
 
@@ -50,14 +50,25 @@ export function ExtensionInstallingToast() {
       TransitionComponent={SlideUp}
       anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
     >
-      <Alert
-        onClose={handleClose}
-        severity="info"
-        variant="filled"
-        sx={{ width: '100%' }}
+      <div
+        onClick={handleClose}
+        style={{
+          background: 'rgba(255, 255, 255, 0.1)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+          border: '1px solid rgba(255, 255, 255, 0.2)',
+          borderRadius: '12px',
+          padding: '12px 20px',
+          color: '#ffffff',
+          fontSize: '14px',
+          fontWeight: 500,
+          cursor: 'pointer',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
+          minWidth: '200px',
+        }}
       >
         {message}
-      </Alert>
+      </div>
     </Snackbar>
   );
 }

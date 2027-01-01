@@ -161,3 +161,4 @@ supabase
 src-tauri/gen/android/app/src/main/assets/sidecar/
 src-tauri/bin/
 *.jar
+local-test/

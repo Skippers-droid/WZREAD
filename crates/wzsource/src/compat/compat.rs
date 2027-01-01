@@ -226,6 +226,35 @@ impl CompatRuntime {
         let host = crate::compat::wzread_host(src.native_id());
         let create_entries = entries(&package, &["createSources"])?;
         let mut last_error = None;
+
+        // New Keiyoushi architecture: Generated class directly IS the source (no createSources)
+        if create_entries.is_empty() {
+            let names = operation_names(operation);
+            let candidates = entries(&package, &names)?;
+            for candidate in candidates {
+                // Only consider non-static methods on Generated/Extension classes
+                if candidate.is_static {
+                    continue;
+                }
+                if !candidate.class_name.contains("Generated")
+                    && !candidate.class_name.contains("Extension")
+                {
+                    continue;
+                }
+                let Some(args) = arguments_for(&candidate, operation, &input) else {
+                    continue;
+                };
+                let receiver = Some(Value::object(&candidate.class_name));
+                match self.execute_entry(&package, &candidate, receiver, args, &host) {
+                    Ok(value) => return Ok(value),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            if last_error.is_some() {
+                return Err(last_error.unwrap());
+            }
+        }
+
         for create in create_entries
             .into_iter()
             .filter(|entry| {
@@ -507,12 +536,7 @@ fn entries(package: &Package, names: &[&str]) -> SourceResult<Vec<EntryPoint>> {
     if !use_java && !package.dex_files.is_empty() {
         for dex in &package.dex_files {
             for (index, method) in dex.methods().iter().enumerate() {
-                if !names.iter().any(|name| method.name == *name)
-                    || method
-                        .parameter_types
-                        .iter()
-                        .any(|parameter| parameter.contains("Continuation"))
-                {
+                if !names.iter().any(|name| method.name == *name) {
                     continue;
                 }
                 let encoded = dex.encoded_method(index as u32);
@@ -534,12 +558,7 @@ fn entries(package: &Package, names: &[&str]) -> SourceResult<Vec<EntryPoint>> {
     } else {
         for class in package.parsed_java_classes().map_err(SourceError::from)? {
             for method in &class.methods {
-                if method.code.is_none()
-                    || !names.iter().any(|name| method.name == *name)
-                    || parse_parameters(&method.descriptor)
-                        .iter()
-                        .any(|parameter| parameter.contains("Continuation"))
-                {
+                if method.code.is_none() || !names.iter().any(|name| method.name == *name) {
                     continue;
                 }
                 result.push(EntryPoint {
@@ -644,17 +663,14 @@ fn arguments_for(
     operation: Operation,
     input: &OperationInput<'_>,
 ) -> Option<Vec<Value>> {
-    if entry
-        .parameter_types
-        .iter()
-        .any(|parameter| parameter.contains("Continuation"))
-    {
-        return None;
-    }
     let mut args = Vec::with_capacity(entry.parameter_types.len());
     let mut string_index = 0;
     let mut int_index = 0;
     for parameter in &entry.parameter_types {
+        // Skip Continuation parameter - the VM adds it automatically for suspend functions
+        if parameter.contains("Continuation") {
+            continue;
+        }
         let value = match parameter.as_str() {
             "I" | "S" | "B" | "Z" => {
                 let value = if matches!(operation, Operation::ChapterImages) && int_index > 0 {
