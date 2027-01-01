@@ -577,6 +577,7 @@ pub async fn compat_catalog_entries(
             "kind": kind,
             "extension_type": "compat",
             "is_nsfw": is_nsfw,
+            "content_warning": entry.content_warning,
         }));
     }
     out

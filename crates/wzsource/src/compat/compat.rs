@@ -497,38 +497,6 @@ fn normalize_id(raw: &str) -> String {
     value.to_string()
 }
 
-fn has_suspend_entry(package: &Package, names: &[&str]) -> bool {
-    let use_java = match crate::compat::layer::compat_layer() {
-        crate::compat::layer::CompatLayer::Java => true,
-        crate::compat::layer::CompatLayer::Apk => false,
-        crate::compat::layer::CompatLayer::Auto => package.dex_files.is_empty(),
-    };
-    if !use_java && !package.dex_files.is_empty() {
-        return package.dex_files.iter().any(|dex| {
-            dex.methods().iter().any(|method| {
-                names.iter().any(|name| method.name == *name)
-                    && method
-                        .parameter_types
-                        .iter()
-                        .any(|parameter| parameter.contains("Continuation"))
-            })
-        });
-    }
-    package
-        .parsed_java_classes()
-        .map(|classes| {
-            classes.iter().any(|class| {
-                class.methods.iter().any(|method| {
-                    names.iter().any(|name| method.name == *name)
-                        && parse_parameters(&method.descriptor)
-                            .iter()
-                            .any(|parameter| parameter.contains("Continuation"))
-                })
-            })
-        })
-        .unwrap_or(false)
-}
-
 fn entries(package: &Package, names: &[&str]) -> SourceResult<Vec<EntryPoint>> {
     let mut result = Vec::new();
     let use_java = match crate::compat::layer::compat_layer() {

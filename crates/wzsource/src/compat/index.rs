@@ -32,6 +32,7 @@ pub struct ExtensionDescriptor {
     pub lang: Option<String>,
     pub description: Option<String>,
     pub nsfw: bool,
+    pub content_warning: Option<String>,
     pub source_dir: Option<String>,
     pub assets_dir: Option<String>,
     pub languages: Vec<String>,
@@ -59,6 +60,7 @@ impl Default for ExtensionDescriptor {
             lang: None,
             description: None,
             nsfw: false,
+            content_warning: None,
             source_dir: None,
             assets_dir: None,
             languages: Vec::new(),
@@ -237,6 +239,7 @@ fn parse_extension(value: &Value) -> Result<ExtensionDescriptor> {
         .get("contentRating")
         .and_then(Value::as_u64)
         .and_then(|value| u8::try_from(value).ok());
+    let content_warning = map_string_field(object, &["contentWarning", "content_warning"]);
     let nsfw = object
         .get("nsfw")
         .and_then(|value| {
@@ -244,6 +247,11 @@ fn parse_extension(value: &Value) -> Result<ExtensionDescriptor> {
                 .as_bool()
                 .or_else(|| value.as_i64().map(|v| v != 0))
                 .or_else(|| value.as_u64().map(|v| v != 0))
+        })
+        .or_else(|| {
+            content_warning.as_deref().map(|warning| {
+                warning == "CONTENT_WARNING_NSFW" || warning == "CONTENT_WARNING_MIXED"
+            })
         })
         .or_else(|| content_rating.map(|rating| rating >= 2))
         .unwrap_or(false);
@@ -268,6 +276,7 @@ fn parse_extension(value: &Value) -> Result<ExtensionDescriptor> {
         lang,
         description,
         nsfw,
+        content_warning,
         source_dir,
         assets_dir,
         languages,
@@ -459,5 +468,29 @@ mod tests {
         let body = r#"[{"name":"Test","pkg":"test","version":"1.0.0"}]"#;
         let entries = parse_extension_index(body).unwrap();
         assert_eq!(entries[0].version_code, None);
+    }
+
+    #[test]
+    fn parses_content_warning_nsfw() {
+        let body = r#"[{"name":"Test","pkg":"test","contentWarning":"CONTENT_WARNING_NSFW"}]"#;
+        let entries = parse_extension_index(body).unwrap();
+        assert!(entries[0].nsfw);
+        assert_eq!(entries[0].content_warning.as_deref(), Some("CONTENT_WARNING_NSFW"));
+    }
+
+    #[test]
+    fn parses_content_warning_mixed() {
+        let body = r#"[{"name":"Test","pkg":"test","contentWarning":"CONTENT_WARNING_MIXED"}]"#;
+        let entries = parse_extension_index(body).unwrap();
+        assert!(entries[0].nsfw);
+        assert_eq!(entries[0].content_warning.as_deref(), Some("CONTENT_WARNING_MIXED"));
+    }
+
+    #[test]
+    fn no_content_warning_means_not_nsfw() {
+        let body = r#"[{"name":"Test","pkg":"test"}]"#;
+        let entries = parse_extension_index(body).unwrap();
+        assert!(!entries[0].nsfw);
+        assert_eq!(entries[0].content_warning, None);
     }
 }

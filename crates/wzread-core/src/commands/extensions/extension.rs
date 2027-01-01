@@ -733,7 +733,7 @@ pub(crate) async fn install_external_package(
     pool: &DbPool,
     extension_id: &str,
     source_id: Option<&str>,
-    update: bool,
+    _update: bool,
 ) -> Result<Value, String> {
     let (target_source_id, source_link, resolved_source_name) = {
         let conn = DbConn::get(pool).map_err(|error| error.to_string())?;
