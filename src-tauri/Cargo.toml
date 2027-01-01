@@ -20,7 +20,7 @@ tauri-plugin-store = "2"
 tauri-plugin-dialog = "2"
 wzsource = { path = "../crates/wzsource" }
 wzread-core = { path = "../crates/wzread-core" }
-wzread-server = { path = "../crates/server" }
+wzread-server = { path = "../crates/wzread-core/server" }
 base64 = "0.22"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

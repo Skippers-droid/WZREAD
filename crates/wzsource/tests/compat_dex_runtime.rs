@@ -1,7 +1,15 @@
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use wzcompat::{CompatEngine, DexEngine, DexFile, Package, PackageKind, ReqwestHost, Value};
+use std::time::Duration;
+use wzsource::compat::{
+    CompatEngine, DexEngine, DexFile, HttpRequest, HttpResponse, HttpTransport, Package,
+    PackageKind, ReqwestHost, Value,
+};
+use wzsource::runtime::compat::CompatRuntime;
+use wzsource::runtime::{SourceId, SourceRuntime};
 
 #[derive(Clone)]
 struct ProtoSpec {
@@ -23,6 +31,7 @@ struct DexBuilder {
     protos: Vec<ProtoSpec>,
     methods: Vec<MethodSpec>,
     insns: Vec<u16>,
+    extra_methods: Vec<(usize, Vec<u16>, u16)>,
     registers_size: u16,
     ins_size: u16,
     access_flags: u32,
@@ -36,6 +45,7 @@ impl DexBuilder {
             protos: Vec::new(),
             methods: Vec::new(),
             insns,
+            extra_methods: Vec::new(),
             registers_size: 4,
             ins_size: 0,
             access_flags: 0x0009,
@@ -99,6 +109,18 @@ impl DexBuilder {
         self.methods.len() - 1
     }
 
+    fn add_code_method(
+        &mut self,
+        name: &str,
+        descriptor: &str,
+        insns: Vec<u16>,
+        ins_size: u16,
+    ) -> usize {
+        let index = self.add_method("LTest;", name, descriptor);
+        self.extra_methods.push((index, insns, ins_size));
+        index
+    }
+
     fn build(self) -> Vec<u8> {
         let string_ids_off = 0x70usize;
         let type_ids_off = string_ids_off + self.strings.len() * 4;
@@ -133,27 +155,50 @@ impl DexBuilder {
         while (data_off + data.len()) % 4 != 0 {
             data.push(0);
         }
-        let code_off = data_off + data.len();
-        let mut code = Vec::new();
-        push_u16(&mut code, self.registers_size);
-        push_u16(&mut code, self.ins_size);
-        push_u16(&mut code, 5);
-        push_u16(&mut code, 0);
-        push_u32(&mut code, 0);
-        push_u32(&mut code, self.insns.len() as u32);
-        for unit in &self.insns {
-            push_u16(&mut code, *unit);
+        let mut code_methods = vec![0usize];
+        code_methods.extend(self.extra_methods.iter().map(|(index, _, _)| *index));
+        code_methods.sort_unstable();
+        code_methods.dedup();
+        let mut code_offsets = vec![0u32; self.methods.len()];
+        for index in code_methods.iter().copied() {
+            let (insns, ins_size) = if index == 0 {
+                (self.insns.clone(), self.ins_size)
+            } else {
+                self.extra_methods
+                    .iter()
+                    .find(|(method, _, _)| *method == index)
+                    .map(|(_, insns, ins_size)| (insns.clone(), *ins_size))
+                    .unwrap_or_default()
+            };
+            while (data_off + data.len()) % 4 != 0 {
+                data.push(0);
+            }
+            code_offsets[index] = (data_off + data.len()) as u32;
+            let mut code = Vec::new();
+            push_u16(&mut code, self.registers_size);
+            push_u16(&mut code, ins_size);
+            push_u16(&mut code, 5);
+            push_u16(&mut code, 0);
+            push_u32(&mut code, 0);
+            push_u32(&mut code, insns.len() as u32);
+            for unit in insns {
+                push_u16(&mut code, unit);
+            }
+            data.extend_from_slice(&code);
         }
-        data.extend_from_slice(&code);
         let class_data_off = data_off + data.len();
         let mut class_data = Vec::new();
         push_uleb(&mut class_data, 0);
         push_uleb(&mut class_data, 0);
-        push_uleb(&mut class_data, 1);
+        push_uleb(&mut class_data, code_methods.len() as u32);
         push_uleb(&mut class_data, 0);
-        push_uleb(&mut class_data, 0);
-        push_uleb(&mut class_data, self.access_flags);
-        push_uleb(&mut class_data, code_off as u32);
+        let mut previous = 0u32;
+        for index in code_methods {
+            push_uleb(&mut class_data, index as u32 - previous);
+            push_uleb(&mut class_data, self.access_flags);
+            push_uleb(&mut class_data, code_offsets[index]);
+            previous = index as u32;
+        }
         data.extend_from_slice(&class_data);
 
         let mut bytes = vec![0u8; data_off];
@@ -340,7 +385,7 @@ fn intercepts_an_instance_host_call() {
     builder.insns = vec![
         0x001a,
         text as u16,
-        0x016e,
+        0x106e,
         length as u16,
         0,
         0x000a,
@@ -359,7 +404,7 @@ fn intercepts_an_instance_host_call() {
 fn intercepts_a_static_host_call() {
     let mut builder = DexBuilder::new("Ljava/lang/String;", Vec::new());
     let value_of = builder.add_method("Ljava/lang/String;", "valueOf", "(I)Ljava/lang/String;");
-    builder.insns = vec![0x5012, 0x0171, value_of as u16, 0, 0x000c, 0x0011];
+    builder.insns = vec![0x5012, 0x1071, value_of as u16, 0, 0x000c, 0x0011];
     let bytes = builder.build();
     let dex = DexFile::parse(&bytes).unwrap();
     let host = ReqwestHost::new();
@@ -420,9 +465,9 @@ fn routes_okhttp_style_calls_to_reqwest_on_loopback() {
         .with_field("url", Value::String(format!("http://{}/", address)))
         .with_field("method", Value::String("GET".to_string()));
     let call = Value::object("okhttp3.Call").with_field("request", request);
-    let response = wzcompat::Host::invoke(
+    let response = wzsource::compat::Host::invoke(
         &host,
-        wzcompat::HostCall {
+        wzsource::compat::HostCall {
             class_name: "Lokhttp3/Call;".to_string(),
             name: "execute".to_string(),
             descriptor: "()Lokhttp3/Response;".to_string(),
@@ -434,4 +479,76 @@ fn routes_okhttp_style_calls_to_reqwest_on_loopback() {
     let body = response.field("body_bytes").unwrap();
     assert_eq!(body, Value::Bytes(b"hello".to_vec()));
     server.join().unwrap();
+}
+
+#[derive(Clone)]
+struct RecordingTransport {
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl HttpTransport for RecordingTransport {
+    fn execute(&self, request: HttpRequest) -> anyhow::Result<HttpResponse> {
+        self.requests.lock().unwrap().push(request.clone());
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: b"ok".to_vec(),
+            url: request.url,
+        })
+    }
+}
+
+#[test]
+fn routes_http_through_an_injected_wzread_transport() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let host = ReqwestHost::new().with_transport(RecordingTransport {
+        requests: Arc::clone(&requests),
+    });
+    let response = host
+        .execute(HttpRequest::new("GET", "https://example.com/api"))
+        .unwrap();
+    assert_eq!(response.body, b"ok");
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].url, "https://example.com/api");
+}
+
+#[tokio::test]
+async fn compat_runtime_discovers_entry_points_and_unloads_idle_packages() {
+    let mut builder = DexBuilder::new("I", vec![0x4012, 0x000f]);
+    builder.registers_size = 1;
+    let create_sources = builder.intern_string("createSources");
+    builder.methods[0].name_idx = create_sources;
+    let package = Package::from_dex_bytes("fixture.dex", &builder.build()).unwrap();
+    let runtime = CompatRuntime::new();
+    runtime.register_package("compat:fixture", package).unwrap();
+    let src = SourceId::new("compat:fixture");
+    let error = runtime.search(&src, "query").await.unwrap_err();
+    assert!(error.to_string().contains("operation Search"));
+    assert_eq!(SourceRuntime::unload_idle(&runtime, Duration::ZERO), 1);
+    assert!(runtime.installed_ids().is_empty());
+}
+
+#[tokio::test]
+async fn compat_runtime_executes_a_discovered_search_operation() {
+    let mut builder = DexBuilder::new("Ljava/lang/String;", Vec::new());
+    builder.registers_size = 1;
+    let create_sources = builder.intern_string("createSources");
+    builder.methods[0].name_idx = create_sources;
+    let text = builder.intern_string("result");
+    builder.insns = vec![0x001a, text as u16, 0x0011];
+    builder.add_code_method(
+        "search",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        vec![0x001a, text as u16, 0x0011],
+        1,
+    );
+    let package = Package::from_dex_bytes("fixture.dex", &builder.build()).unwrap();
+    let runtime = CompatRuntime::new();
+    runtime.register_package("compat:fixture", package).unwrap();
+    let src = SourceId::new("compat:fixture");
+    let page = runtime.search(&src, "query").await.unwrap();
+    assert_eq!(page.page, 1);
+    assert!(page.data.is_empty());
 }

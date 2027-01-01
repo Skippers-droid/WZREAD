@@ -3,6 +3,27 @@ use crate::models::*;
 use anyhow::Result;
 use rusqlite::params;
 
+fn native_extension_id(extension_id: &str) -> String {
+    let trimmed = extension_id.trim();
+    for prefix in [
+        "tachiyomi:",
+        "mihon:",
+        "ireader:",
+        "compat:",
+        "aniyomi:",
+        "apk:",
+    ] {
+        if trimmed
+            .get(..prefix.len())
+            .map(|value| value.eq_ignore_ascii_case(prefix))
+            .unwrap_or(false)
+        {
+            return trimmed[prefix.len()..].to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 pub struct SourceService;
 
 impl SourceService {
@@ -263,13 +284,15 @@ impl SourceService {
         extension_id: &str,
         is_active: bool,
     ) -> Result<()> {
-        let bare = extension_id.trim_start_matches("tachiyomi:");
+        let bare = native_extension_id(extension_id);
         conn.conn().execute(
-            "UPDATE loaded_extension SET is_active = ? WHERE extension_id = ? OR extension_id = ?",
+            "UPDATE loaded_extension SET is_active = ? WHERE extension_id IN (?, ?, ?, ?)",
             params![
                 if is_active { 1 } else { 0 },
                 extension_id,
-                bare
+                bare,
+                format!("compat:{}", bare),
+                format!("tachiyomi:{}", bare)
             ],
         )?;
 
@@ -277,11 +300,15 @@ impl SourceService {
     }
 
     pub fn uninstall_extension(conn: &mut DbConn, extension_id: &str) -> Result<()> {
-        let bare = extension_id.trim_start_matches("tachiyomi:").to_string();
-        let prefixed = format!("tachiyomi:{}", bare);
+        let bare = native_extension_id(extension_id);
         conn.conn().execute(
-            "DELETE FROM loaded_extension WHERE extension_id = ? OR extension_id = ?",
-            rusqlite::params![bare, prefixed],
+            "DELETE FROM loaded_extension WHERE extension_id IN (?, ?, ?, ?)",
+            rusqlite::params![
+                extension_id,
+                bare,
+                format!("compat:{}", bare),
+                format!("tachiyomi:{}", bare)
+            ],
         )?;
 
         Ok(())

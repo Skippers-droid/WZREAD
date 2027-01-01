@@ -1,4 +1,3 @@
-
 use crate::extension::handler::ExtensionHandler;
 use crate::extension::helpers::{ensure_extension_script, remove_stale_extension_scripts};
 use crate::extension::http_proxy::register_extension_sites;
@@ -10,12 +9,10 @@ use serde_json::{json, Value};
 use tracing::{debug, error, warn};
 
 fn is_external_extension_id(id: &str) -> bool {
-    let lower = id.trim().to_ascii_lowercase();
-    lower.starts_with("tachiyomi:")
-        || lower.starts_with("aidoku:")
-        || lower.starts_with("paperback:")
-        || lower.starts_with("lnreader:")
-        || lower.starts_with("eu.kanade.tachiyomi.extension.")
+    crate::extension::provider::is_compat(id)
+        || id.trim().to_ascii_lowercase().starts_with("aidoku:")
+        || id.trim().to_ascii_lowercase().starts_with("paperback:")
+        || id.trim().to_ascii_lowercase().starts_with("lnreader:")
 }
 
 fn is_verbose() -> bool {
@@ -34,48 +31,40 @@ async fn mihon_all_results(
     let wanted = kind
         .map(|k| k.trim().to_lowercase())
         .filter(|k| !k.is_empty() && k != "all");
-    let active_bare: Vec<String> = active_ids
-        .iter()
-        .map(|id| id.trim_start_matches("tachiyomi:").trim_start_matches("mihon:").to_string())
-        .collect();
-    let sources = match crate::suwayomi::installed_sources().await {
-        Ok(sources) => sources,
-        Err(_) => return Vec::new(),
-    };
     let mut out = Vec::new();
-    for source in sources {
-        if let Some(w) = &wanted {
-            if w != "comic" {
+    for id in active_ids {
+        if !crate::extension::provider::is_compat(id) {
+            continue;
+        }
+        let pkg = crate::extension::provider::compat_package(id).unwrap_or_else(|| id.clone());
+        let extension_kind = if pkg.contains("anime") {
+            "anime"
+        } else if pkg.contains("novel") || pkg.starts_with("ireader.") {
+            "novel"
+        } else {
+            "comic"
+        };
+        if let Some(wanted) = &wanted {
+            if wanted != extension_kind {
                 continue;
             }
         }
-        let pkg = source
-            .pkg_name
-            .clone()
-            .filter(|p| !p.trim().is_empty())
-            .unwrap_or_else(|| source.id.clone());
-        if !active_bare.iter().any(|active| active == &pkg) {
-            continue;
-        }
-        let id = format!("{}{}", crate::extension::provider::TACHIYOMI_PREFIX, pkg);
         let info = crate::models::ExtensionInfo {
-            name: if source.display_name.is_empty() {
-                source.name.clone()
-            } else {
-                source.display_name.clone()
-            },
-            version: source.version.clone().unwrap_or_else(|| "1.0.0".to_string()),
-            description: source.extension_name.clone().unwrap_or_default(),
+            name: pkg.clone(),
+            version: "1.0.0".to_string(),
+            description: String::new(),
             author: String::new(),
-            kind: "comic".to_string(),
+            kind: extension_kind.to_string(),
             site: None,
             sites: None,
         };
-        let result = match mode {
-            "search" => crate::extension::provider::browse(&source.id, "search", 1, Some(query)).await,
-            "latest" => crate::extension::provider::browse(&source.id, "latest", page, None).await,
-            _ => crate::extension::provider::browse(&source.id, "popular", 1, None).await,
-        };
+        let result = crate::extension::provider::browse(
+            id,
+            mode,
+            if mode == "search" { 1 } else { page },
+            if mode == "search" { Some(query) } else { None },
+        )
+        .await;
         let Ok(v) = result else { continue };
         let empty = v
             .get("data")
@@ -155,28 +144,28 @@ impl ExtensionHandler {
             }
         };
 
-                let ext_sites: Vec<String> = ext_info
-                    .sites
-                    .clone()
-                    .or_else(|| ext_info.site.clone().map(|s| vec![s]))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.trim().to_string())
-                    .collect();
-                let site_warning: Option<String> = if ext_sites.is_empty() {
-                    Some(format!(
+        let ext_sites: Vec<String> = ext_info
+            .sites
+            .clone()
+            .or_else(|| ext_info.site.clone().map(|s| vec![s]))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string())
+            .collect();
+        let site_warning: Option<String> = if ext_sites.is_empty() {
+            Some(format!(
                         "Extension '{}' has no `site` configured, so it has no origin allow-list and may reach any origin.",
                         extension_id
                     ))
-                } else {
-                    None
-                };
-                if let Some(ref warning) = site_warning {
-                    warn!("download_extension[{}]: {}", extension_id, warning);
-                    self.emit_warning(worker_id, warning.clone()).await;
-                }
-                register_extension_sites(extension_id, &ext_sites);
+        } else {
+            None
+        };
+        if let Some(ref warning) = site_warning {
+            warn!("download_extension[{}]: {}", extension_id, warning);
+            self.emit_warning(worker_id, warning.clone()).await;
+        }
+        register_extension_sites(extension_id, &ext_sites);
 
         self.update_worker_status(worker_id, "downloading", "Creating directories...")
             .await;
@@ -253,9 +242,7 @@ impl ExtensionHandler {
         let source = match source_override {
             Some(s) => s.clone(),
             None => match SourceService::get_active_source(&conn) {
-                Ok(Some(s)) => {
-                    s
-                }
+                Ok(Some(s)) => s,
                 Ok(None) => {
                     let msg = "No active source found";
                     error!("download_extension[{}]: {}", extension_id, msg);
@@ -497,7 +484,7 @@ impl ExtensionHandler {
         });
 
         for (id, info) in extensions.iter() {
-            if crate::extension::provider::is_tachiyomi(id) {
+            if crate::extension::provider::is_compat(id) {
                 continue;
             }
             if let Some(wanted) = kind.as_deref() {
@@ -537,7 +524,9 @@ impl ExtensionHandler {
             }
         }
 
-        for (id, entry) in mihon_all_results("search", &query, 1, kind.as_deref(), &active_ids).await {
+        for (id, entry) in
+            mihon_all_results("search", &query, 1, kind.as_deref(), &active_ids).await
+        {
             results.insert(id, entry);
         }
 
@@ -556,7 +545,7 @@ impl ExtensionHandler {
         });
 
         for (id, info) in extensions.iter() {
-            if crate::extension::provider::is_tachiyomi(id) {
+            if crate::extension::provider::is_compat(id) {
                 continue;
             }
             if let Some(wanted) = kind.as_deref() {
@@ -636,7 +625,7 @@ impl ExtensionHandler {
         });
 
         for (id, info) in extensions.iter() {
-            if crate::extension::provider::is_tachiyomi(id) {
+            if crate::extension::provider::is_compat(id) {
                 continue;
             }
             if let Some(wanted) = kind.as_deref() {
@@ -697,11 +686,11 @@ impl ExtensionHandler {
             }
         }
 
-        for (id, entry) in mihon_all_results("latest", "", page, kind.as_deref(), &active_ids).await {
+        for (id, entry) in mihon_all_results("latest", "", page, kind.as_deref(), &active_ids).await
+        {
             results.insert(id, entry);
         }
 
         Ok(Value::Object(results))
     }
-
 }

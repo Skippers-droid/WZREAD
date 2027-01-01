@@ -190,7 +190,7 @@ impl ExtensionHandler {
 
         let active_links: Vec<String> = sources
             .iter()
-            .filter(|s| s.is_active)
+            .filter(|s| s.is_active && crate::commands::source::is_cjs_link(&s.source_link))
             .map(|s| s.source_link.clone())
             .collect();
         let fetched = futures_util::future::join_all(active_links.into_iter().map(|link| async move {
@@ -309,7 +309,12 @@ impl ExtensionHandler {
 
             register_extension_sites(ext_id, &ext_sites);
 
-            if crate::extension::provider::is_tachiyomi(ext_id) {
+            if crate::extension::provider::is_compat(ext_id) {
+                if let Err(error) =
+                    crate::commands::extensions::repositories::register_compat_package(ext_id)
+                {
+                    warn!("Failed to register compatibility extension {}: {}", ext_id, error);
+                }
                 paths_map.insert(ext_id.clone(), PathBuf::new());
                 info!("Extension ready: {}", ext_id);
                 continue;

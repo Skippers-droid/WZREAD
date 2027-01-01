@@ -413,10 +413,6 @@ pub async fn finish_onboarding(
     }))
 }
 
-pub async fn suwayomi_status_ipc() -> Result<Value, String> {
-    Ok(crate::suwayomi::status().await)
-}
-
 pub async fn server_info() -> Result<Value, String> {
     server_info_impl().await
 }

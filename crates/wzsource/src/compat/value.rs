@@ -1,5 +1,9 @@
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 use std::collections::BTreeMap;
+
+const MAX_JSON_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Object {
@@ -197,4 +201,51 @@ impl From<bool> for Value {
     fn from(value: bool) -> Self {
         Self::Int(i32::from(value))
     }
+}
+
+pub fn value_to_json(value: &Value) -> Result<JsonValue> {
+    value_to_json_at(value, 0)
+}
+
+fn value_to_json_at(value: &Value, depth: usize) -> Result<JsonValue> {
+    if depth > MAX_JSON_DEPTH {
+        bail!("extension value exceeds the JSON nesting limit");
+    }
+    Ok(match value {
+        Value::Null => JsonValue::Null,
+        Value::Int(value) => JsonValue::from(*value),
+        Value::Long(value) => JsonValue::from(*value),
+        Value::Float(value) => float_json(f64::from(*value)),
+        Value::Double(value) => float_json(*value),
+        Value::String(value) | Value::Class(value) => JsonValue::String(value.clone()),
+        Value::Object(object) => {
+            let mut fields = JsonMap::new();
+            for (name, value) in &object.fields {
+                fields.insert(name.clone(), value_to_json_at(value, depth + 1)?);
+            }
+            JsonValue::Object(fields)
+        }
+        Value::List(values) => JsonValue::Array(
+            values
+                .iter()
+                .map(|value| value_to_json_at(value, depth + 1))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        Value::Map(values) => {
+            let mut fields = JsonMap::new();
+            for (name, value) in values {
+                fields.insert(name.clone(), value_to_json_at(value, depth + 1)?);
+            }
+            JsonValue::Object(fields)
+        }
+        Value::Bytes(values) => {
+            JsonValue::Array(values.iter().map(|value| JsonValue::from(*value)).collect())
+        }
+    })
+}
+
+fn float_json(value: f64) -> JsonValue {
+    JsonNumber::from_f64(value)
+        .map(JsonValue::Number)
+        .unwrap_or(JsonValue::Null)
 }

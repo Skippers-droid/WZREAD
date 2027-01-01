@@ -1,5 +1,5 @@
 use std::io::{Cursor, Write};
-use wzcompat::{CompatEngine, JavaEngine, Package, ReqwestHost, Value};
+use wzsource::compat::{CompatEngine, JavaEngine, Package, ReqwestHost, Value};
 
 #[derive(Clone)]
 enum Entry {
@@ -212,6 +212,26 @@ fn loads_java_classes_from_a_jar() {
 }
 
 #[test]
+fn resolves_class_constants_for_new() {
+    let mut builder = JavaBuilder::new("Ljava/lang/Object;");
+    let class_index = builder.this_class;
+    builder.code = vec![0xbb, (class_index >> 8) as u8, class_index as u8, 0xb0];
+    let bytes = builder.build();
+    let host = ReqwestHost::new();
+    let engine = JavaEngine::from_class_bytes(vec![bytes], &host).unwrap();
+    let result = engine
+        .execute(
+            "Test",
+            "run",
+            Some("()Ljava/lang/Object;"),
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+    assert!(matches!(result, Value::Object(ref object) if object.class_name == "LTest;"));
+}
+
+#[test]
 fn rejects_invalid_class_files() {
-    assert!(wzcompat::JavaClass::parse(b"not a class").is_err());
+    assert!(wzsource::compat::JavaClass::parse(b"not a class").is_err());
 }

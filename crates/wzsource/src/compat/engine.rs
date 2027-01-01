@@ -1,8 +1,8 @@
-use crate::host::Host;
-use crate::java::JavaEngine;
-use crate::package::Package;
-use crate::value::Value;
-use crate::vm::{DexEngine, VmLimits};
+use crate::compat::host::Host;
+use crate::compat::java::JavaVm;
+use crate::compat::package::Package;
+use crate::compat::value::Value;
+use crate::compat::vm::{DexEngine, VmLimits};
 use anyhow::{bail, Result};
 use std::path::Path;
 
@@ -52,9 +52,9 @@ impl<'a> CompatEngine<'a> {
                 .execute(class_name, name, descriptor, receiver, args);
         }
         if !self.package.class_files.is_empty() {
-            return JavaEngine::from_package(&self.package, self.host)?
-                .with_limits(self.limits)
-                .execute(class_name, name, descriptor, receiver, args);
+            let classes = self.package.parsed_java_classes()?;
+            return JavaVm::with_limits(classes, self.host, self.limits)
+                .execute_named(class_name, name, descriptor, receiver, args);
         }
         bail!("package contains no executable classes")
     }

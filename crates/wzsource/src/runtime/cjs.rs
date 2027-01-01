@@ -213,7 +213,7 @@ pub fn book_info_from_value(value: &Value) -> BookInfo {
     }
 }
 
-fn chapter_images_from_value(value: &Value, page: i64, per_page: i64) -> ChapterImagesResult {
+pub fn chapter_images_from_value(value: &Value, page: i64, per_page: i64) -> ChapterImagesResult {
     let images = value
         .get("images")
         .and_then(|v| v.as_array())

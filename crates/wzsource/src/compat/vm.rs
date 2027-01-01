@@ -1,6 +1,6 @@
-use crate::dex::{Code, DexFile, MethodRef};
-use crate::host::{Host, HostCall};
-use crate::value::Value;
+use crate::compat::dex::{Code, DexFile, MethodRef};
+use crate::compat::host::{Host, HostCall};
+use crate::compat::value::Value;
 use anyhow::{bail, Context, Result};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,13 +12,19 @@ pub struct VmLimits {
     pub max_array_elements: usize,
 }
 
+impl VmLimits {
+    pub fn mobile() -> Self {
+        Self {
+            max_steps: 250_000,
+            max_depth: 32,
+            max_array_elements: 262_144,
+        }
+    }
+}
+
 impl Default for VmLimits {
     fn default() -> Self {
-        Self {
-            max_steps: 1_000_000,
-            max_depth: 64,
-            max_array_elements: 1_000_000,
-        }
+        Self::mobile()
     }
 }
 
@@ -207,7 +213,7 @@ impl<'a> Vm<'a> {
 
     fn run_code(
         &self,
-        encoded: &crate::dex::EncodedMethod,
+        encoded: &crate::compat::dex::EncodedMethod,
         code: &Code,
         call: DalvikCall<'_, '_>,
     ) -> Result<Value> {
@@ -976,8 +982,8 @@ fn decode_invoke(
 ) -> Result<(Option<u32>, Option<Value>, Vec<Value>)> {
     let method = method.ok_or_else(|| anyhow::anyhow!("invoke method index is out of bounds"))?;
     let method_index = u32::from(code_unit(code, pc + 1)?);
-    let count = ((first >> 8) & 0x0f) as usize;
-    let fifth = ((first >> 12) & 0x0f) as usize;
+    let count = ((first >> 12) & 0x0f) as usize;
+    let fifth = ((first >> 8) & 0x0f) as usize;
     let list = code_unit(code, pc + 2)?;
     if count > 5 {
         bail!("too many Dalvik invoke registers");
@@ -1220,4 +1226,62 @@ fn literal_arithmetic(opcode: u8, value: &Value, literal: i32) -> Result<Value> 
         return arithmetic_value(normalized, &Value::Int(literal), value);
     }
     arithmetic_value(normalized, value, &Value::Int(literal))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn method(descriptor: &str, parameters: Vec<&str>) -> MethodRef {
+        MethodRef {
+            class_idx: 0,
+            proto_idx: 0,
+            name_idx: 0,
+            class_name: "LTest;".to_string(),
+            name: "call".to_string(),
+            descriptor: descriptor.to_string(),
+            return_type: "V".to_string(),
+            parameter_types: parameters.into_iter().map(str::to_string).collect(),
+        }
+    }
+
+    fn code(first: u16, registers: u16) -> Code {
+        Code {
+            registers_size: registers,
+            ins_size: 0,
+            outs_size: 5,
+            tries_size: 0,
+            debug_info_off: 0,
+            insns: vec![first, 0, 0x0343],
+        }
+    }
+
+    #[test]
+    fn decodes_35c_count_and_fifth_register() {
+        let method = method("(B)V", vec!["B"]);
+        let code = code(0x2070, 5);
+        let mut registers = vec![Value::Null; 5];
+        registers[3] = Value::object("LTest;");
+        registers[4] = Value::Int(7);
+        let (_, receiver, args) =
+            decode_invoke(&code, 0, 0x2070, Some(&method), false, &registers).unwrap();
+        assert_eq!(receiver, Some(Value::object("LTest;")));
+        assert_eq!(args, vec![Value::Int(7)]);
+    }
+
+    #[test]
+    fn decodes_static_35c_with_one_argument() {
+        let method = method(
+            "([Ljava/lang/Object;)Ljava/util/List;",
+            vec!["[Ljava/lang/Object;"],
+        );
+        let mut code = code(0x1071, 3);
+        code.insns[2] = 0x0002;
+        let mut registers = vec![Value::Null; 3];
+        registers[2] = Value::List(vec![Value::Int(1)]);
+        let (_, receiver, args) =
+            decode_invoke(&code, 0, 0x1071, Some(&method), true, &registers).unwrap();
+        assert_eq!(receiver, None);
+        assert_eq!(args, vec![Value::List(vec![Value::Int(1)])]);
+    }
 }

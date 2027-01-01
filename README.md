@@ -6,7 +6,7 @@ Built with **Tauri, Rust, and React**, WZRead is designed to be fast, lightweigh
 
 ## Compatibility runtime prototype
 
-WZRead also includes an opt-in `wzcompat` runtime for bounded DEX/APK and Java/JAR execution without a JVM process. See the [compatibility runtime guide](docs/wzcompat-runtime.md) for supported subsets, security limits, tests, and replication steps. The existing Suwayomi bridge remains the fallback for unsupported extensions.
+WZRead also includes a bounded compatibility runtime in `wzsource` for DEX/APK and Java/JAR execution without a JVM process. It supports AMQX/Aidoku packages and compatibility repository indexes, with WZRead-routed HTTP and app-shaped results. The Suwayomi sidecar bridge has been removed. See the [compatibility runtime guide](docs/wzcompat-runtime.md) for supported subsets, mobile limits, tests, and current IReader/Kotlin limitations.
 
 ## Features
 

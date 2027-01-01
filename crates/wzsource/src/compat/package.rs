@@ -1,5 +1,7 @@
-use crate::dex::DexFile;
+use crate::compat::dex::DexFile;
+use crate::compat::java::JavaClass;
 use anyhow::{bail, Context, Result};
+use once_cell::sync::OnceCell;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -21,6 +23,7 @@ pub struct Package {
     pub name: String,
     pub dex_files: Vec<DexFile>,
     pub class_files: Vec<Vec<u8>>,
+    java_classes: OnceCell<Vec<JavaClass>>,
 }
 
 impl Package {
@@ -31,6 +34,7 @@ impl Package {
             name: name.into(),
             dex_files: vec![dex],
             class_files: Vec::new(),
+            java_classes: OnceCell::new(),
         })
     }
 
@@ -66,6 +70,21 @@ impl Package {
             path.file_name().unwrap_or_default().to_string_lossy(),
             &bytes,
         )
+    }
+
+    pub fn parsed_java_classes(&self) -> Result<&[JavaClass]> {
+        if self.java_classes.get().is_none() {
+            let classes = self
+                .class_files
+                .iter()
+                .map(|bytes| JavaClass::parse(bytes))
+                .collect::<Result<Vec<_>>>()?;
+            let _ = self.java_classes.set(classes);
+        }
+        self.java_classes
+            .get()
+            .map(Vec::as_slice)
+            .context("Java classes could not be initialized")
     }
 
     pub fn primary_dex(&self) -> Option<&DexFile> {
@@ -128,6 +147,7 @@ impl Package {
             name,
             dex_files,
             class_files,
+            java_classes: OnceCell::new(),
         })
     }
 }

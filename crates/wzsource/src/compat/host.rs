@@ -1,10 +1,12 @@
-use crate::value::{Object, Value};
+use crate::compat::value::{Object, Value};
 use anyhow::{bail, Context, Result};
+use once_cell::sync::OnceCell;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderName, HeaderValue};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
@@ -65,33 +67,43 @@ pub struct HttpResponse {
     pub url: String,
 }
 
+pub trait HttpTransport: Send + Sync {
+    fn execute(&self, request: HttpRequest) -> Result<HttpResponse>;
+}
+
 pub struct ReqwestHost {
-    client: Client,
+    client: OnceCell<Client>,
     max_response_bytes: usize,
     allow_private: bool,
+    transport: Option<Arc<dyn HttpTransport>>,
 }
 
 impl ReqwestHost {
     pub fn new() -> Self {
-        let client = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .user_agent("WZRead-wzcompat/0.1")
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
-            client,
-            max_response_bytes: 32 * 1024 * 1024,
+            client: OnceCell::new(),
+            max_response_bytes: 8 * 1024 * 1024,
             allow_private: false,
+            transport: None,
         }
     }
 
     pub fn with_client(client: Client) -> Self {
-        Self {
-            client,
-            ..Self::new()
-        }
+        let host = Self::new();
+        let _ = host.client.set(client);
+        host
+    }
+
+    fn client(&self) -> &Client {
+        self.client.get_or_init(|| {
+            Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .user_agent("WZRead-compat/0.1")
+                .build()
+                .unwrap_or_else(|_| Client::new())
+        })
     }
 
     pub fn with_response_limit(mut self, limit: usize) -> Self {
@@ -104,9 +116,20 @@ impl ReqwestHost {
         self
     }
 
+    pub fn with_transport<T>(mut self, transport: T) -> Self
+    where
+        T: HttpTransport + 'static,
+    {
+        self.transport = Some(Arc::new(transport));
+        self
+    }
+
     pub fn execute(&self, request: HttpRequest) -> Result<HttpResponse> {
+        if let Some(transport) = &self.transport {
+            return transport.execute(request);
+        }
         execute_http(
-            &self.client,
+            self.client(),
             request,
             self.max_response_bytes,
             self.allow_private,

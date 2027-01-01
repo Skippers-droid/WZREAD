@@ -1,4 +1,4 @@
-pub use wzread_core::{accounts, commands, db, extension, http_client, models, suwayomi, sync};
+pub use wzread_core::{accounts, commands, db, extension, http_client, models, sync};
 pub use wzread_server as server;
 
 pub mod bootstrap;
@@ -93,13 +93,9 @@ pub fn run() {
     app.run(|_handle, event| {
         match event {
             tauri::RunEvent::ExitRequested { .. } => {
-                #[cfg(not(target_os = "android"))]
-                crate::suwayomi::shutdown();
                 crate::server::shutdown();
             }
             tauri::RunEvent::Exit { .. } => {
-                #[cfg(not(target_os = "android"))]
-                crate::suwayomi::shutdown();
                 crate::server::shutdown();
             }
             _ => {}

@@ -19,7 +19,6 @@ argon2 = "0.5"
 chacha20poly1305 = "0.10"
 chrono = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "rustls-tls", "http2", "macos-system-configuration", "multipart", "cookies"] }
-urlencoding = "2.1"
 url = "2.5"
 uuid = { version = "1.0", features = ["v4"] }
 sha2 = "0.10"
@@ -36,10 +35,5 @@ x25519-dalek = { version = "3", features = ["getrandom"] }
 rand = "0.8"
 futures-util = "0.3"
 base64 = "0.22"
-actix-web = "4"
-actix-ws = "0.3"
-actix-rt = "2"
-futures = "0.3"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

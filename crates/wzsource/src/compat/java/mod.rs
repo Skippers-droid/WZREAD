@@ -237,10 +237,7 @@ impl JavaClass {
             Some(CpEntry::Long(value)) => Ok(ValueConstant::Long(*value)),
             Some(CpEntry::Double(value)) => Ok(ValueConstant::Double(*value)),
             Some(CpEntry::String(value)) => Ok(ValueConstant::String(self.utf8(*value)?)),
-            Some(CpEntry::Class(value)) => Ok(ValueConstant::Class(class_name(
-                &self.constant_pool,
-                *value,
-            )?)),
+            Some(CpEntry::Class(value)) => Ok(ValueConstant::Class(self.utf8(*value)?)),
             _ => bail!("Java constant #{} is not loadable", index),
         }
     }

@@ -19,5 +19,4 @@ async fn main() {
 
     let _ = tokio::signal::ctrl_c().await;
     wzread_server::shutdown();
-    wzread_core::suwayomi::shutdown();
 }

@@ -1,8 +1,8 @@
 use super::{class_descriptor, normalize_class_name, JavaClass, JavaMethodRef, ValueConstant};
-use crate::host::{Host, HostCall};
-use crate::package::Package;
-use crate::value::{Object, Value};
-use crate::vm::VmLimits;
+use crate::compat::host::{Host, HostCall};
+use crate::compat::package::Package;
+use crate::compat::value::{Object, Value};
+use crate::compat::vm::VmLimits;
 use anyhow::{bail, Context, Result};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,7 +41,12 @@ impl<'a> JavaEngine<'a> {
         if package.class_files.is_empty() {
             bail!("package does not contain Java class files");
         }
-        Self::from_class_bytes(package.class_files.clone(), host)
+        let classes = package
+            .class_files
+            .iter()
+            .map(|bytes| JavaClass::parse(bytes))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self::new(classes, host))
     }
 
     pub fn with_limits(mut self, limits: VmLimits) -> Self {
