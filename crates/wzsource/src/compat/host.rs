@@ -177,6 +177,20 @@ impl Host for ReqwestHost {
             "okhttp3.Response" | "okhttp3.ResponseBody" => invoke_okhttp_response(&call),
             "okio.Okio" | "okio.BufferedSource" | "okio.Source" => invoke_okio(&call),
             "wzread.host.Http" => invoke_direct_http(&call, &|request| self.execute(request)),
+            "eu.kanade.tachiyomi.source.online.HttpSource"
+            | "eu.kanade.tachiyomi.source.Source"
+            | "eu.kanade.tachiyomi.source.SimpleSource"
+            | "eu.kanade.tachiyomi.source.ParsableSource"
+            | "eu.kanade.tachiyomi.source.config.SourcePreference"
+            | "eu.kanade.tachiyomi.source.model.Series"
+            | "eu.kanade.tachiyomi.source.model.Chapter"
+            | "eu.kanade.tachiyomi.source.model.Page"
+            | "eu.kanade.tachiyomi.source.model.Filter"
+            | "eu.kanade.tachiyomi.source.model.FilterList"
+            | "eu.kanade.mihon.source.online.HttpSource"
+            | "eu.kanade.mihon.source.Source"
+            | "eu.kanade.mihon.source.SimpleSource"
+            | "eu.kanade.mihon.source.ParsableSource" => invoke_tachiyomi(&call),
             _ => bail!("unsupported host method {}.{}", class, call.name),
         }
     }
@@ -1457,6 +1471,54 @@ fn request_from_value(value: &Value) -> Result<HttpRequest> {
         });
     }
     Ok(request)
+}
+
+fn invoke_tachiyomi(call: &HostCall) -> Result<Value> {
+    let class = call.normalized_class();
+    let mut receiver = receiver_object(call)?;
+    match call.name.as_str() {
+        "<init>" => {
+            // Constructor for Tachiyomi framework classes - just return the receiver object
+            Ok(Value::Object(receiver))
+        }
+        "toString" => Ok(Value::String(receiver.display_string())),
+        "getId" => Ok(receiver
+            .fields
+            .get("id")
+            .cloned()
+            .unwrap_or(Value::String(String::new()))),
+        "getName" => Ok(receiver
+            .fields
+            .get("name")
+            .cloned()
+            .unwrap_or(Value::String(String::new()))),
+        "getBaseUrl" => Ok(receiver
+            .fields
+            .get("baseUrl")
+            .cloned()
+            .unwrap_or(Value::String(String::new()))),
+        "getClient" => {
+            // Return a mock OkHttpClient object
+            Ok(object(
+                "okhttp3.OkHttpClient",
+                [("mock".to_string(), Value::Int(1))],
+            ))
+        }
+        "getIcon" => Ok(receiver
+            .fields
+            .get("icon")
+            .cloned()
+            .unwrap_or(Value::Null)),
+        _ => {
+            // For unknown methods on Tachiyomi classes, return a default value
+            // This allows the extension to continue execution
+            if call.name.starts_with("get") || call.name.starts_with("is") {
+                Ok(Value::Null)
+            } else {
+                bail!("unsupported Tachiyomi method {}.{}", class, call.name)
+            }
+        }
+    }
 }
 
 fn status_text(status: u16) -> &'static str {
