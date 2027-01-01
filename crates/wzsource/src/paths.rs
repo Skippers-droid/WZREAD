@@ -70,7 +70,6 @@ pub fn ensure_default_data_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-#[cfg(not(target_os = "linux"))]
 pub fn app_folder() -> &'static str {
     "WZREAD"
 }

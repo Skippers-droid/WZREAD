@@ -300,7 +300,7 @@ pub async fn dispatch(
                 return Ok(serde_json::json!({ "comic": comic, "manga": manga }));
             }
 
-            if crate::extension::provider::is_tachiyomi(&extension_id) {
+            if crate::extension::provider::is_compat(&extension_id) {
                 let manga = if include_manga {
                     match crate::extension::provider::manga_info(&extension_id, &id).await {
                         Ok(v) => Some(v),

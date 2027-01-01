@@ -3,7 +3,7 @@ use crate::runtime::aidoku::AidokuRuntime;
 use crate::runtime::cjs::CjsRuntime;
 use crate::runtime::lnreader::LnReaderRuntime;
 use crate::runtime::paperback::PaperbackRuntime;
-use crate::runtime::tachiyomi::TachiyomiRuntime;
+use crate::runtime::compat::CompatRuntime;
 use crate::runtime::{
     BookInfo, Capabilities, EngineKind, PageResult, SourceError, SourceFuture, SourceId,
     SourceResult, SourceRuntime,
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 pub struct RuntimeRegistry {
     cjs: OnceLock<CjsRuntime>,
-    tachiyomi: OnceLock<TachiyomiRuntime>,
+    compat: OnceLock<CompatRuntime>,
     aidoku: OnceLock<AidokuRuntime>,
     paperback: OnceLock<PaperbackRuntime>,
     lnreader: OnceLock<LnReaderRuntime>,
@@ -26,7 +26,7 @@ impl RuntimeRegistry {
     pub fn new() -> Self {
         Self {
             cjs: OnceLock::new(),
-            tachiyomi: OnceLock::new(),
+            compat: OnceLock::new(),
             aidoku: OnceLock::new(),
             paperback: OnceLock::new(),
             lnreader: OnceLock::new(),
@@ -52,7 +52,7 @@ impl RuntimeRegistry {
         if let Some(engine) = self.cjs.get() {
             removed += engine.unload_idle(max_idle);
         }
-        if let Some(engine) = self.tachiyomi.get() {
+        if let Some(engine) = self.compat.get() {
             removed += engine.unload_idle(max_idle);
         }
         if let Some(engine) = self.aidoku.get() {
@@ -77,8 +77,8 @@ impl RuntimeRegistry {
         Ok(self.cjs.get_or_init(|| CjsRuntime::new(bus)))
     }
 
-    pub fn tachiyomi_engine(&self) -> &TachiyomiRuntime {
-        self.tachiyomi.get_or_init(TachiyomiRuntime::new)
+    pub fn compat_engine(&self) -> &CompatRuntime {
+        self.compat.get_or_init(CompatRuntime::new)
     }
 
     pub fn aidoku_engine(&self) -> &AidokuRuntime {
@@ -97,7 +97,7 @@ impl RuntimeRegistry {
         self.touch(kind);
         match kind {
             EngineKind::Cjs => self.cjs_engine().map(|e| e as &dyn SourceRuntime),
-            EngineKind::Tachiyomi => Ok(self.tachiyomi_engine() as &dyn SourceRuntime),
+            EngineKind::Compat => Ok(self.compat_engine() as &dyn SourceRuntime),
             EngineKind::Aidoku => Ok(self.aidoku_engine() as &dyn SourceRuntime),
             EngineKind::Paperback => Ok(self.paperback_engine() as &dyn SourceRuntime),
             EngineKind::LnReader => Ok(self.lnreader_engine() as &dyn SourceRuntime),

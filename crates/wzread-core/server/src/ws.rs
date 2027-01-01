@@ -177,10 +177,6 @@ async fn handle_conn(
                             if session.text(ServerFrame::reply(frame.id, "ready", None)).await.is_err() {
                                 break;
                             }
-                            let status = wzread_core::suwayomi::status().await;
-                            if session.text(ServerFrame::push("suwayomi.status", status)).await.is_err() {
-                                break;
-                            }
                             if hub().is_host_conn(conn_id) {
                                 let legacy = system_db::legacy_status();
                                 if legacy.get("pending").and_then(|value| value.as_bool()) == Some(true) {
@@ -397,7 +393,7 @@ pub(crate) async fn read_setting(
                 .map(|value| value.unwrap_or(serde_json::Value::Null));
         }
         if !is_host
-            && (wzread_core::services::store::is_sensitive_key(key) || key.starts_with("suwayomi"))
+            && wzread_core::services::store::is_sensitive_key(key)
         {
             return Ok(serde_json::Value::Null);
         }

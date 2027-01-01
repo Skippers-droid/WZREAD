@@ -150,7 +150,6 @@ router! {
     "scan_library" => Account, "scan_library", (fn h_scan_library : ScanLibraryInput),
     "get_auto_update_enabled" => Account, "get_auto_update_enabled", (fn h_get_auto_update_enabled),
     "set_auto_update_enabled_cmd" => Host, "ok", (fn h_set_auto_update_enabled : AutoUpdateInput),
-    "suwayomi_status_ipc" => Public, "suwayomi_status_ipc", (fn h_suwayomi_status_ipc),
     "theme_safe_mode" => Public, "theme_safe_mode", (fn h_theme_safe_mode),
     "list_custom_themes" => Public, "list_custom_themes", (fn h_list_custom_themes : ListThemesInput),
     "activate_theme_pack" => Host, "activate_theme_pack", (fn h_activate_theme_pack : ActivateThemeInput),
@@ -189,7 +188,6 @@ router! {
     "cloudflare_get_cookies" => Account, "ok", (fn h_cloudflare_get_cookies : CloudflareDomainInput),
     "legacy_data_status" => Host, "legacy_data_status", (fn h_legacy_data_status),
     "legacy_data_import" => Host, "legacy_data_import", (fn h_legacy_data_import : SessionInput),
-    "suwayomi.status.get" => Public, "suwayomi.status", (fn h_suwayomi_status),
     "search.start" => Account, "search.started", (fn h_search_start : SearchStartInput),
     "search.cancel" => Public, "ok", (fn h_search_cancel),
     "media.play" => Account, "media.session", (fn h_media_play : MediaPlayInput),
@@ -601,10 +599,6 @@ async fn h_set_auto_update_enabled(_ctx: &Ctx, input: AutoUpdateInput) -> Result
     Ok(Value::Null)
 }
 
-async fn h_suwayomi_status_ipc(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::settings::suwayomi_status_ipc().await
-}
-
 async fn h_theme_safe_mode(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
     Ok(json!(wzread_core::theme::theme_safe_mode().await?))
 }
@@ -814,10 +808,6 @@ async fn h_cloudflare_store_cookies(_ctx: &Ctx, input: CloudflareCookiesInput) -
 async fn h_cloudflare_get_cookies(_ctx: &Ctx, input: CloudflareDomainInput) -> Result<Value, String> {
     let cookies = wzsource::http_proxy::cloudflare_get_cookies(input.extension_id, input.domain)?;
     Ok(json!(cookies))
-}
-
-async fn h_suwayomi_status(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(wzread_core::suwayomi::status().await)
 }
 
 async fn h_search_start(ctx: &Ctx, input: SearchStartInput) -> Result<Value, String> {

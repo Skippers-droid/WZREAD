@@ -35,8 +35,5 @@ impl wzsource::runtime::paperback::SecureStoreBridge for WzSecureStore {
 }
 
 pub fn init_runtime_bridges() {
-    wzsource::runtime::tachiyomi::set_suwayomi_bridge(std::sync::Arc::new(
-        provider::SuwayomiRuntimeBridge,
-    ));
     wzsource::runtime::paperback::set_secure_store(std::sync::Arc::new(WzSecureStore));
 }

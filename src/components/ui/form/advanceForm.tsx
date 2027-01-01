@@ -27,14 +27,12 @@ export function AdvanceForm() {
   const [verboseLog, setVerboseLog] = useState(false);
   const [hideLatest, setHideLatest] = useState(false);
   const [hideTrendings, setHideTrendings] = useState(false);
-  const [suwayomiEnabled, setSuwayomiEnabled] = useState(true);
   const [rawImageStreamSize, setRawImageStreamSize] = useState(10);
   const [newRawImageSize, setNewRawImageSize] = useState('');
   const [maxFrameMb, setMaxFrameMb] = useState(24);
   const [newMaxFrameMb, setNewMaxFrameMb] = useState('');
   const [allowUncheckedSites, setAllowUncheckedSites] = useState(false);
   const [devMode, setDevMode] = useState(false);
-  const [isAndroid, setIsAndroid] = useState(false);
   const [cacheCleaning, setCacheCleaning] = useState(false);
   const [loading, setLoading] = useState(true);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
@@ -79,31 +77,12 @@ export function AdvanceForm() {
       const devVal = settings?.developer_mode;
       setDevMode(devVal === true || devVal === 'true' || devVal === 1);
 
-      const suwayomiVal = settings?.suwayomi_enabled;
-      setSuwayomiEnabled(suwayomiVal == null ? true : suwayomiVal === true || suwayomiVal === 'true' || suwayomiVal === 1);
-
     } catch (error) {
       console.error('Failed to load settings:', error);
     } finally {
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    let active = true;
-    const check = async () => {
-      try {
-        const name = await invoke<string>('platform');
-        if (active) setIsAndroid(name === 'android');
-      } catch {
-        if (active) setIsAndroid(false);
-      }
-    };
-    void check();
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const saveVerboseLog = async (checked: boolean) => {
     try {
@@ -138,27 +117,6 @@ export function AdvanceForm() {
       setHideTrendings(checked);
     } catch (error) {
       console.error('Failed to save hide trendings:', error);
-    }
-  };
-
-  const saveSuwayomiEnabled = async (checked: boolean) => {
-    try {
-      await setSetting('suwayomi_enabled', checked);
-      setSuwayomiEnabled(checked);
-      setSnackbar({
-        open: true,
-        message: checked
-          ? t('settings.suwayomi_runtime_desc')
-          : t('settings.suwayomi_runtime_disabled'),
-        severity: 'success',
-      });
-    } catch (error) {
-      console.error('Failed to save Suwayomi setting:', error);
-      setSnackbar({
-        open: true,
-        message: t('settings.failed_to_save'),
-        severity: 'error',
-      });
     }
   };
 
@@ -469,26 +427,6 @@ export function AdvanceForm() {
             />
           </Box>
         </Box>
-
-        {!isAndroid && (
-          <Box sx={{ p: { xs: 1, sm: 2 } }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
-              <Box>
-                <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
-                  {t('settings.suwayomi_runtime')}
-                </Typography>
-              </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Switch
-                  checked={suwayomiEnabled}
-                  onChange={(_, checked) => void saveSuwayomiEnabled(checked)}
-                  disabled={loading}
-                  sx={{ color: suwayomiEnabled ? theme.palette.primary.main : theme.palette.text.secondary }}
-                />
-              </Box>
-            </Box>
-          </Box>
-        )}
 
         <Box sx={{ p: { xs: 1, sm: 2 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>

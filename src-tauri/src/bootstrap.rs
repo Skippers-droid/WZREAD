@@ -307,25 +307,6 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
         tracing::warn!("Tracker storage not initialised: database path unavailable");
     }
 
-    #[cfg(not(target_os = "android"))]
-    {
-        let suwayomi_enabled = crate::accounts::sessions::active_contexts()
-            .into_iter()
-            .find_map(|ctx| {
-                let conn = crate::db::DbConn::get(&ctx.pool).ok()?;
-                crate::services::SettingsService::get_setting::<bool>(&conn, "suwayomi_enabled")
-                    .ok()
-                    .flatten()
-            })
-            .unwrap_or(true);
-        crate::suwayomi::set_runtime_enabled(suwayomi_enabled);
-        if suwayomi_enabled {
-            tracing::info!("Suwayomi runtime enabled; starting the sidecar automatically");
-            crate::suwayomi::start();
-        } else {
-            tracing::info!("Suwayomi runtime disabled by setting — sidecar will not start");
-        }
-    }
     crate::extension::init_runtime_bridges();
     tauri::async_runtime::spawn(async {
         loop {
@@ -334,20 +315,6 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
                 wzsource::runtime::registry().unload_idle(std::time::Duration::from_secs(600));
             if unloaded > 0 {
                 tracing::info!("Unloaded {} idle source engine contexts", unloaded);
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                let idle = wzsource::runtime::registry()
-                    .idle_for(wzsource::runtime::EngineKind::Tachiyomi);
-                if idle
-                    .map(|d| d > std::time::Duration::from_secs(1800))
-                    .unwrap_or(false)
-                    && crate::suwayomi::is_running().await
-                {
-                    crate::suwayomi::shutdown();
-                    wzsource::runtime::registry().unload_idle(std::time::Duration::ZERO);
-                    tracing::info!("Stopped idle Suwayomi JVM after 30 minutes of inactivity");
-                }
             }
         }
     });

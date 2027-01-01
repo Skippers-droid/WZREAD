@@ -839,7 +839,7 @@ export function SourceForm() {
             onChange={(e) => setSourceType(e.target.value as 'manifest' | 'aidoku' | 'lnreader')}
             sx={{ mb: 2 }}
           >
-            <MenuItem value="manifest">Manifest / Suwayomi</MenuItem>
+            <MenuItem value="manifest">Manifest / Compatibility</MenuItem>
             <MenuItem value="aidoku">Aidoku</MenuItem>
             <MenuItem value="lnreader">LNReader</MenuItem>
           </TextField>

@@ -156,6 +156,7 @@ pub fn read_package(bytes: &[u8]) -> Result<AidokuPackage> {
         .ok_or_else(|| anyhow!("package is missing Payload/main.wasm"))?;
     let manifest_bytes = files
         .remove("source.json")
+        .or_else(|| files.remove("Payload/source.json"))
         .ok_or_else(|| anyhow!("package is missing source.json"))?;
     let source: SourceManifest = serde_json::from_slice(&manifest_bytes)
         .context("source.json is not a valid Aidoku source manifest")?;
@@ -165,15 +166,28 @@ pub fn read_package(bytes: &[u8]) -> Result<AidokuPackage> {
 
     let filters = files
         .remove("filters.json")
+        .or_else(|| files.remove("Payload/filters.json"))
         .map(|bytes| String::from_utf8_lossy(&bytes).to_string());
     let settings = files
         .remove("settings.json")
+        .or_else(|| files.remove("Payload/settings.json"))
         .map(|bytes| String::from_utf8_lossy(&bytes).to_string());
-    let icon = files
-        .remove("icon.png")
-        .or_else(|| files.remove("icon.jpg"))
-        .or_else(|| files.remove("icon.jpeg"))
-        .or_else(|| files.remove("icon.webp"));
+    let mut icon = None;
+    for name in [
+        "icon.png",
+        "Payload/icon.png",
+        "icon.jpg",
+        "Payload/icon.jpg",
+        "icon.jpeg",
+        "Payload/icon.jpeg",
+        "icon.webp",
+        "Payload/icon.webp",
+    ] {
+        if let Some(data) = files.remove(name) {
+            icon = Some(data);
+            break;
+        }
+    }
 
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -320,5 +334,51 @@ pub struct LoadedPackage {
 impl LoadedPackage {
     pub fn display_size(&self) -> u64 {
         self.wasm.len() as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn parses_amqx_source_list_and_urls() {
+        let body = r#"{"name":"AMQX","sources":[{"id":"ar.aasq","name":"3asq","version":3,"iconURL":"icons/ar.aasq-v3.png","downloadURL":"sources/ar.aasq-v3.aix","languages":["ar"],"contentRating":0,"baseURL":"https://3asq.online","minAppVersion":"0.9"}]}"#;
+        let entries = parse_source_list(body, "https://amqx.github.io/sources/index.min.json").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].resolved_download_url,
+            "https://amqx.github.io/sources/sources/ar.aasq-v3.aix"
+        );
+        assert_eq!(
+            entries[0].resolved_icon_url.as_deref(),
+            Some("https://amqx.github.io/sources/icons/ar.aasq-v3.png")
+        );
+    }
+
+    #[test]
+    fn reads_amqx_payload_package() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut bytes);
+            let options = zip::write::FileOptions::default();
+            writer.start_file("Payload/main.wasm", options).unwrap();
+            writer.write_all(b"wasm-test").unwrap();
+            writer.start_file("Payload/source.json", options).unwrap();
+            writer
+                .write_all(br#"{"info":{"id":"ar.aasq","name":"3asq","version":3}}"#)
+                .unwrap();
+            writer.start_file("Payload/filters.json", options).unwrap();
+            writer.write_all(b"[]").unwrap();
+            writer.start_file("Payload/icon.png", options).unwrap();
+            writer.write_all(b"icon").unwrap();
+            writer.finish().unwrap();
+        }
+        let package = read_package(bytes.get_ref()).unwrap();
+        assert_eq!(package.source.info.id, "ar.aasq");
+        assert_eq!(package.wasm, b"wasm-test");
+        assert_eq!(package.filters.as_deref(), Some("[]"));
+        assert_eq!(package.icon.as_deref(), Some(b"icon".as_slice()));
     }
 }

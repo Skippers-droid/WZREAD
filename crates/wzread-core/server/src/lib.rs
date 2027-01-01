@@ -229,7 +229,6 @@ pub fn start(bus: Arc<ExtensionBus>) {
         .spawn(move || {
             let system = actix_web::rt::System::new();
             system.block_on(async move {
-                let _ = actix_web::rt::spawn(status_pusher());
                 let _ = actix_web::rt::spawn(library_watcher());
 
                 let factory = move || {
@@ -273,20 +272,6 @@ pub fn start(bus: Arc<ExtensionBus>) {
 
     if started.is_err() {
         tracing::warn!("WebSocket server thread could not start");
-    }
-}
-
-async fn status_pusher() {
-    let mut last = String::new();
-    loop {
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        let status = wzread_core::suwayomi::status().await;
-        let text = serde_json::to_string(&status).unwrap_or_default();
-        if text != last {
-            let value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
-            hub().publish_all_accounts(protocol::ServerFrame::push("suwayomi.status", value));
-            last = text;
-        }
     }
 }
 

@@ -6,11 +6,10 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 fn is_external_engine(extension_id: &str) -> bool {
-    let lower = extension_id.trim().to_ascii_lowercase();
-    lower.starts_with("aidoku:")
-        || lower.starts_with("paperback:")
-        || lower.starts_with("tachiyomi:")
-        || lower.starts_with("eu.kanade.tachiyomi.extension.")
+    crate::extension::provider::is_compat(extension_id)
+        || extension_id.trim().to_ascii_lowercase().starts_with("aidoku:")
+        || extension_id.trim().to_ascii_lowercase().starts_with("paperback:")
+        || extension_id.trim().to_ascii_lowercase().starts_with("lnreader:")
 }
 
 fn valid_book_id(book_id: &str) -> Result<()> {

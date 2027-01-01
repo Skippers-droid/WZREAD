@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod bus;
+pub mod compat;
 pub mod cache;
 pub mod embedded;
 pub mod events;

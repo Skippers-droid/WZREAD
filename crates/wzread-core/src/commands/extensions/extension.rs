@@ -12,12 +12,19 @@ use std::sync::Arc;
 use tracing::{error, info};
 
 fn is_external_extension_id(extension_id: &str) -> bool {
-    let lower = extension_id.trim().to_ascii_lowercase();
-    lower.starts_with("tachiyomi:")
-        || lower.starts_with("aidoku:")
-        || lower.starts_with("paperback:")
-        || lower.starts_with("lnreader:")
-        || lower.starts_with("eu.kanade.tachiyomi.extension.")
+    provider::is_compat(extension_id)
+        || extension_id
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("aidoku:")
+        || extension_id
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("paperback:")
+        || extension_id
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("lnreader:")
 }
 
 fn active_source_link(pool: &DbPool) -> Result<String, String> {
@@ -299,47 +306,23 @@ pub(crate) async fn get_chapter_data_with(
             .await;
     }
 
-    if provider::is_tachiyomi(&extension_id) {
-        let result = provider::chapter_images(
-            &extension_id,
-            &id,
-            &chapter,
-            page.unwrap_or(1),
-            per_page.unwrap_or(50),
-        )
-        .await
-        .map_err(|e| format!("Failed to fetch chapter images: {}", e))?;
-
-        if result.images.is_empty() {
-            return Err("No images found for this chapter".to_string());
-        }
-
-        return Ok(serde_json::json!({
-            "success": true,
-            "cached": false,
-            "media_type": "image",
-            "images": result.images,
-            "total": result.total,
-            "page": result.page,
-            "per_page": result.per_page,
-            "has_more": result.has_more,
-            "title": format!("Chapter {}", chapter),
-            "comic_title": id,
-            "chapter_number": page.unwrap_or(1),
-        }));
-    }
-
     let source_link = active_source_link_for(&pool, &extension_id)?;
 
     let handler = ExtensionHandler::new(source_link, pool.clone(), bus.clone());
 
     let kind = if is_external_extension_id(&extension_id) {
+        let native_id = crate::commands::extensions::repositories::compat_native_id(&extension_id)
+            .to_ascii_lowercase();
         if extension_id
             .trim()
             .to_ascii_lowercase()
             .starts_with("lnreader:")
+            || native_id.contains("novel")
+            || native_id.starts_with("ireader.")
         {
             "novel".to_string()
+        } else if native_id.contains("anime") {
+            "anime".to_string()
         } else {
             "comic".to_string()
         }
@@ -542,21 +525,14 @@ pub async fn download_extension_with(
         return Ok(result);
     }
 
-    if extension_id.starts_with("apk:") {
-        return Err("This extension comes from an APK-only repository (Aniyomi/IReader). WZRead does not download or run APK extensions.".to_string());
-    }
-
-    if provider::is_tachiyomi(&extension_id) || provider::suwayomi_package(&extension_id).is_some()
-    {
-        let pkg = provider::suwayomi_package(&extension_id)
-            .unwrap_or_else(|| extension_id.trim_start_matches("tachiyomi:").to_string());
+    if provider::is_compat(&extension_id) {
         let resolved_id = source_id
             .as_deref()
             .and_then(|id| id.parse::<i64>().ok())
             .map(|id| id.to_string())
             .or_else(|| resolve_source_id_by_name(pool, source_name.as_deref()));
 
-        return install_external_package(pool, &pkg, resolved_id.as_deref(), false).await;
+        return install_external_package(pool, &extension_id, resolved_id.as_deref(), false).await;
     }
 
     let source = {
@@ -581,7 +557,7 @@ pub async fn download_extension_with(
     let source_type = if is_cjs_link(&source.source_link) {
         "wzextension".to_string()
     } else {
-        "suwayomi".to_string()
+        "compat".to_string()
     };
 
     let handler = ExtensionHandler::new(source.source_link.clone(), pool.clone(), bus.clone());
@@ -638,9 +614,12 @@ fn resolve_source_for_extension(
         let hit = stored.iter().any(|ext| {
             let id_matches = ext.extension_id.as_deref().is_some_and(|id| {
                 id.eq_ignore_ascii_case(extension_id)
-                    || id
-                        .trim_start_matches("tachiyomi:")
-                        .eq_ignore_ascii_case(extension_id.trim_start_matches("tachiyomi:"))
+                    || crate::commands::extensions::repositories::compat_native_id(id)
+                        .eq_ignore_ascii_case(
+                            &crate::commands::extensions::repositories::compat_native_id(
+                                extension_id,
+                            ),
+                        )
             });
             id_matches || ext.extension_name.eq_ignore_ascii_case(extension_id)
         });
@@ -676,175 +655,92 @@ pub(crate) async fn install_external_package(
     source_id: Option<&str>,
     update: bool,
 ) -> Result<Value, String> {
-    let pkg_name = provider::suwayomi_package(extension_id)
-        .unwrap_or_else(|| extension_id.trim_start_matches("tachiyomi:").to_string());
-    info!(
-        "Installing Suwayomi extension: {} (update: {})",
-        pkg_name, update
-    );
-
-    let sidecar = crate::suwayomi::client()
-        .await
-        .ok_or_else(|| "Start Suwayomi in Settings".to_string())?;
-
-    let result = match sidecar.install(&pkg_name, update).await {
-        Ok(v) => v,
-        Err(e) => {
-            let msg = e.to_string();
-
-            if msg.contains("already installed") {
-                json!({ "isInstalled": true })
-            } else {
-                return Err(msg);
-            }
-        }
-    };
-    crate::suwayomi::invalidate_source_cache();
-
-    let installed = result
-        .get("isInstalled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-
-    let target_source_id: Option<i64> =
-        source_id.and_then(|id| id.parse::<i64>().ok()).or_else(|| {
-            let conn = DbConn::get(pool).ok()?;
-            let sources = SourceService::get_all_sources(&conn).ok()?;
-            sources
-                .iter()
-                .find(|s| !is_cjs_link(&s.source_link))
-                .or_else(|| sources.first())
-                .map(|s| s.id)
-        });
-
-    let entry = match target_source_id {
-        Some(sid) => {
-            let store_url = {
-                let conn = DbConn::get(pool).ok();
-                conn.and_then(|conn| {
-                    SourceService::get_all_sources(&conn)
-                        .ok()
-                        .and_then(|sources| {
-                            sources
-                                .into_iter()
-                                .find(|s| s.id == sid)
-                                .map(|s| s.source_link)
-                        })
-                })
-            };
-            match store_url {
-                Some(url) => sidecar
-                    .list_extensions(&url)
-                    .await
-                    .ok()
-                    .and_then(|entries| entries.into_iter().find(|e| e.pkg_name == pkg_name)),
-                None => None,
-            }
-        }
-        None => None,
-    };
-
-    let display_name = entry
-        .as_ref()
-        .map(|e| e.name.clone())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| pkg_name.clone());
-    let resolved_source_name = source_name_for(pool, &pkg_name).await;
-
-    if let (Ok(mut conn), Some(sid)) = (DbConn::get(pool), target_source_id) {
-        let existing = SourceService::get_loaded_extensions(&conn, sid).unwrap_or_default();
-        let new_id = format!("tachiyomi:{}", pkg_name);
-        let item = crate::models::ExtensionListItem {
-            name: display_name.clone(),
-            id: new_id.clone(),
-            source_id: Some(sid),
-            version: entry
-                .as_ref()
-                .map(|e| e.version_name.clone())
-                .unwrap_or_default(),
-            description: String::new(),
-            author: String::new(),
-            cover: entry.as_ref().and_then(|e| e.icon_url.clone()),
-            is_active: installed,
-            is_loaded: installed,
-            download_status: if installed {
-                "completed"
-            } else {
-                "not_downloaded"
-            }
-            .to_string(),
-            source_name: resolved_source_name.clone(),
-            kind: "comic".to_string(),
-            extension_type: "suwayomi".to_string(),
+    let _ = update;
+    let (target_source_id, source_link, resolved_source_name) = {
+        let conn = DbConn::get(pool).map_err(|error| error.to_string())?;
+        let sources = SourceService::get_all_sources(&conn).map_err(|error| error.to_string())?;
+        let requested = source_id.and_then(|id| id.parse::<i64>().ok());
+        let source = requested
+            .and_then(|id| sources.iter().find(|source| source.id == id).cloned())
+            .or_else(|| {
+                sources
+                    .iter()
+                    .find(|source| {
+                        crate::commands::extensions::repositories::is_compat_link(
+                            &source.source_link,
+                        )
+                    })
+                    .cloned()
+            });
+        let Some(source) = source else {
+            return Err("No compatibility source is configured for this extension".to_string());
         };
-        let mut merged: Vec<crate::models::ExtensionListItem> = existing
-            .into_iter()
-            .map(|e| crate::models::ExtensionListItem {
-                name: e.extension_name.clone(),
-                id: e.extension_id.clone().unwrap_or_default(),
-                source_id: Some(sid),
-                version: e.version.clone().unwrap_or_default(),
-                description: e.extension_description.clone().unwrap_or_default(),
-                author: String::new(),
-                cover: None,
-                is_active: e.is_active,
-                is_loaded: e.download_status == "completed",
-                download_status: e.download_status.clone(),
-                source_name: String::new(),
-                kind: "comic".to_string(),
-                extension_type: "suwayomi".to_string(),
-            })
-            .collect();
-        if let Some(pos) = merged.iter().position(|e| e.id == new_id) {
-            merged[pos] = item;
-        } else {
-            merged.push(item);
-        }
+        (
+            Some(source.id),
+            Some(source.source_link.clone()),
+            Some(source.source_name),
+        )
+    };
 
-        if let Err(e) = SourceService::save_loaded_extensions(&mut conn, sid, &merged) {
+    let mut result = crate::commands::extensions::repositories::install_compat_extension(
+        extension_id,
+        source_link.as_deref(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+
+    if let (Ok(mut conn), Some(source_id)) = (DbConn::get(pool), target_source_id) {
+        let native_id = crate::commands::extensions::repositories::compat_native_id(extension_id);
+        let kind = if native_id.contains("anime") {
+            "anime"
+        } else if native_id.contains("novel") || native_id.starts_with("ireader.") {
+            "novel"
+        } else {
+            "comic"
+        };
+        let item = crate::models::ExtensionListItem {
+            name: result
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or(&native_id)
+                .to_string(),
+            id: result
+                .get("extension_id")
+                .and_then(|value| value.as_str())
+                .unwrap_or(extension_id)
+                .to_string(),
+            version: result
+                .get("version")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            description: String::new(),
+            author: "Compatibility repository".to_string(),
+            cover: None,
+            is_active: true,
+            is_loaded: true,
+            download_status: "completed".to_string(),
+            source_name: resolved_source_name.clone().unwrap_or_default(),
+            source_id: Some(source_id),
+            kind: kind.to_string(),
+            extension_type: "compat".to_string(),
+        };
+        if let Err(error) = SourceService::save_loaded_extensions(&mut conn, source_id, &[item]) {
             error!(
                 "Failed to persist installed extension {}: {}",
-                extension_id, e
+                extension_id, error
             );
         }
     }
 
-    Ok(json!({
-        "success": installed,
-        "source_type": "suwayomi",
-        "source_id": target_source_id,
-        "source_name": resolved_source_name,
-        "message": if installed {
-            format!("{} installed via Suwayomi", display_name)
-        } else {
-            format!("{} installed", display_name)
-        }
-    }))
-}
-
-async fn source_name_for(pool: &DbPool, extension_id: &str) -> String {
-    let conn = match DbConn::get(pool) {
-        Ok(c) => c,
-        Err(_) => return String::new(),
-    };
-    let raw = extension_id.trim_start_matches("tachiyomi:");
-    if let Ok(sources) = SourceService::get_all_sources(&conn) {
-        for source in &sources {
-            let stored = match SourceService::get_loaded_extensions(&conn, source.id) {
-                Ok(items) => items,
-                Err(_) => continue,
-            };
-            if stored.iter().any(|e| {
-                e.extension_id
-                    .as_deref()
-                    .map(|id| id.trim_start_matches("tachiyomi:") == raw)
-                    .unwrap_or(false)
-            }) {
-                return source.source_name.clone();
-            }
-        }
-    }
-    String::new()
+    result["source_type"] = Value::String("compat".to_string());
+    result["source_id"] = target_source_id
+        .map(|id| Value::from(id))
+        .unwrap_or(Value::Null);
+    result["source_name"] = resolved_source_name
+        .map(Value::String)
+        .unwrap_or(Value::Null);
+    Ok(result)
 }
 
 pub async fn get_extension_download_status(

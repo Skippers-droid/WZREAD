@@ -3,7 +3,7 @@ pub mod cjs;
 pub mod lnreader;
 pub mod paperback;
 pub mod registry;
-pub mod tachiyomi;
+pub mod compat;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -177,7 +177,7 @@ pub enum EngineKind {
     Cjs,
     Aidoku,
     Paperback,
-    Tachiyomi,
+    Compat,
     LnReader,
 }
 
@@ -198,9 +198,14 @@ impl SourceId {
         } else if lower.starts_with("lnreader:") {
             EngineKind::LnReader
         } else if lower.starts_with("tachiyomi:")
+            || lower.starts_with("mihon:")
+            || lower.starts_with("ireader:")
+            || lower.starts_with("aniyomi:")
+            || lower.starts_with("apk:")
+            || lower.starts_with("compat:")
             || lower.starts_with("eu.kanade.tachiyomi.extension.")
         {
-            EngineKind::Tachiyomi
+            EngineKind::Compat
         } else {
             EngineKind::Cjs
         }
@@ -208,7 +213,18 @@ impl SourceId {
 
     pub fn native_id(&self) -> String {
         let raw = self.0.trim();
-        for prefix in ["cjs:", "aidoku:", "paperback:", "tachiyomi:", "lnreader:"] {
+        for prefix in [
+            "cjs:",
+            "aidoku:",
+            "paperback:",
+            "tachiyomi:",
+            "mihon:",
+            "ireader:",
+            "aniyomi:",
+            "apk:",
+            "compat:",
+            "lnreader:",
+        ] {
             if let Some(rest) = raw.strip_prefix(prefix) {
                 return rest.to_string();
             }
@@ -224,7 +240,7 @@ impl SourceId {
             EngineKind::Cjs => "cjs:",
             EngineKind::Aidoku => "aidoku:",
             EngineKind::Paperback => "paperback:",
-            EngineKind::Tachiyomi => "tachiyomi:",
+            EngineKind::Compat => "compat:",
             EngineKind::LnReader => "lnreader:",
         };
         Self(format!("{}{}", prefix, native))

@@ -48,10 +48,10 @@ async fn run_update_check(pool: &DbPool) -> anyhow::Result<()> {
         let source_link = source.source_link.clone();
         let source_name = source.source_name.clone();
 
-        if let Err(e) = check_tachiyomi_updates(pool, source_id, &source_link, &source_name).await
+        if let Err(e) = check_compat_updates(pool, source_id, &source_link, &source_name).await
         {
             tracing::warn!(
-                "Tachiyomi update check for source {} failed: {:#}",
+                "Compatibility update check for source {} failed: {:#}",
                 source_name, e
             );
         }
@@ -64,45 +64,50 @@ async fn run_update_check(pool: &DbPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn check_tachiyomi_updates(
+async fn check_compat_updates(
     pool: &DbPool,
     source_id: i64,
     source_link: &str,
-    _source_name: &str,
+    source_name: &str,
 ) -> anyhow::Result<()> {
-    if crate::commands::source::is_cjs_link(source_link) {
+    if !crate::commands::extensions::repositories::is_compat_link(source_link) {
         return Ok(());
     }
-
-    let client = crate::suwayomi::client()
-        .await
-        .ok_or_else(|| anyhow::anyhow!("Start Suwayomi in Settings"))?;
-
-    client.refresh_extensions().await?;
-
-    for entry in client.list_extensions(source_link).await? {
-        if !entry.is_installed || !entry.has_update {
+    let entries = crate::commands::extensions::repositories::fetch_compat_entries(source_link).await?;
+    let conn = DbConn::get(pool)?;
+    let loaded = SourceService::get_loaded_extensions(&conn, source_id)?;
+    for ext in loaded {
+        let Some(extension_id) = ext.extension_id else {
+            continue;
+        };
+        if !crate::extension::provider::is_compat(&extension_id) {
             continue;
         }
-
-        tracing::info!("Suwayomi update available for {}", entry.pkg_name);
-
-        if let Err(e) = crate::commands::extension::install_external_package(
+        let native_id = crate::commands::extensions::repositories::compat_native_id(&extension_id);
+        let Some(entry) = entries
+            .iter()
+            .find(|entry| {
+                crate::commands::extensions::repositories::compat_native_id(&entry.id)
+                    .eq_ignore_ascii_case(&native_id)
+            })
+        else {
+            continue;
+        };
+        if entry.version == ext.version.unwrap_or_default() {
+            continue;
+        }
+        tracing::info!("Compatibility update available for {} in {}", native_id, source_name);
+        if let Err(error) = crate::commands::extension::install_external_package(
             pool,
-            &entry.pkg_name,
+            &extension_id,
             Some(source_id).map(|id| id.to_string()).as_deref(),
             true,
         )
         .await
         {
-            tracing::warn!(
-                "Suwayomi update for {} failed: {}",
-                entry.pkg_name,
-                e
-            );
+            tracing::warn!("Compatibility update for {} failed: {}", native_id, error);
         }
     }
-
     Ok(())
 }
 
@@ -116,11 +121,15 @@ async fn check_cjs_updates(
     let loaded = SourceService::get_loaded_extensions(&conn, source_id)?;
 
     for ext in loaded {
-        let ext_id = &ext.extension_name;
-
-        if ext_id.starts_with("tachiyomi:") || ext_id.starts_with("eu.kanade.tachiyomi.extension.") {
+        if ext
+            .extension_id
+            .as_deref()
+            .map(crate::extension::provider::is_compat)
+            .unwrap_or(false)
+        {
             continue;
         }
+        let ext_id = &ext.extension_name;
 
         let buildstate_url = format!("{}/.buildstate.json", source_link.trim_end_matches('/'));
         let resp = reqwest::Client::new()

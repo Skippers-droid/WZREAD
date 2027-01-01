@@ -59,14 +59,10 @@ pub async fn download_chapter_with(
         None => format!("Chapter {}", input.chapter_number),
     };
 
-    let external_id = {
-        let lower = input.extension_id.trim().to_ascii_lowercase();
-        lower.starts_with("tachiyomi:")
-            || lower.starts_with("aidoku:")
-            || lower.starts_with("paperback:")
-            || lower.starts_with("lnreader:")
-            || lower.starts_with("eu.kanade.tachiyomi.extension.")
-    };
+    let external_id = crate::extension::provider::is_compat(&input.extension_id)
+        || input.extension_id.trim().to_ascii_lowercase().starts_with("aidoku:")
+        || input.extension_id.trim().to_ascii_lowercase().starts_with("paperback:")
+        || input.extension_id.trim().to_ascii_lowercase().starts_with("lnreader:");
     let source_link = if external_id {
         String::new()
     } else {
@@ -80,10 +76,21 @@ pub async fn download_chapter_with(
     let handler =
         crate::extension::ExtensionHandler::new(source_link, pool.clone(), bus.clone());
 
-    let kind = if crate::extension::provider::is_tachiyomi(&input.extension_id) {
-        "comic".to_string()
-    } else if input.extension_id.trim().to_ascii_lowercase().starts_with("lnreader:") {
-        "novel".to_string()
+    let kind = if external_id {
+        let native_id = crate::commands::extensions::repositories::compat_native_id(
+            &input.extension_id,
+        )
+        .to_ascii_lowercase();
+        if input.extension_id.trim().to_ascii_lowercase().starts_with("lnreader:")
+            || native_id.contains("novel")
+            || native_id.starts_with("ireader.")
+        {
+            "novel".to_string()
+        } else if native_id.contains("anime") {
+            "anime".to_string()
+        } else {
+            "comic".to_string()
+        }
     } else {
         handler
             .load_extensions()

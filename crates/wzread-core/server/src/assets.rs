@@ -5,7 +5,7 @@ mod embedded {
     use rust_embed::RustEmbed;
 
     #[derive(RustEmbed)]
-    #[folder = "../../dist"]
+    #[folder = "../../../dist"]
     pub struct Dist;
 }
 

@@ -356,6 +356,15 @@ fn map_export_error(code: i32) -> SourceError {
     SourceError::Other(message.to_string())
 }
 
+pub fn validate_wasm(bytes: &[u8]) -> SourceResult<()> {
+    let mut config = Config::default();
+    config.consume_fuel(true);
+    let engine = WasmiEngine::new(&config);
+    let module = Module::new(&engine, bytes)
+        .map_err(|error| SourceError::Other(format!("Failed to compile Aidoku wasm: {}", error)))?;
+    check_abi(&module)
+}
+
 fn check_abi(module: &Module) -> SourceResult<()> {
     let imports: Vec<String> = module
         .imports()

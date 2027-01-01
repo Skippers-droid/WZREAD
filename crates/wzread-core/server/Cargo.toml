@@ -13,8 +13,8 @@ name = "wzread-server"
 path = "src/main.rs"
 
 [dependencies]
-wzread-core = { path = "../wzread-core" }
-wzsource = { path = "../wzsource" }
+wzread-core = { path = ".." }
+wzsource = { path = "../../wzsource" }
 zeroize = "1.6"
 actix-web = "4"
 actix-ws = "0.3"
