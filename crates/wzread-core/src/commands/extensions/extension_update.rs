@@ -107,6 +107,11 @@ async fn check_compat_updates(
             continue;
         }
         tracing::info!("Compatibility update available for {} in {}", native_id, source_name);
+        crate::commands::extensions::extension::emit_extension_installing(
+            &extension_id,
+            &ext.extension_name,
+            true,
+        );
         if let Err(error) = crate::commands::extension::install_external_package(
             pool,
             &extension_id,

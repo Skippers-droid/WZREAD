@@ -27,6 +27,7 @@ import {
 } from './components/theme/pack';
 import { ThemePackProvider, useThemePack } from './components/theme/ThemePack';
 import { ThemeSlot } from './components/ui/theme/ThemeSlot';
+import { ExtensionInstallingToast } from './components/ui/notifications/ExtensionInstallingToast';
 
 const Details = lazy(() => import('./pages/details').then((mod) => ({ default: mod.Details })));
 const Chapter = lazy(() => import('./pages/chapter').then((mod) => ({ default: mod.Chapter })));
@@ -316,6 +317,7 @@ function App() {
         <HashRouter>
           <ThemePackProvider packTheme={packTheme} safeMode={safeMode}>
             <ShellRoutes />
+            <ExtensionInstallingToast />
           </ThemePackProvider>
         </HashRouter>
         </DownloadQueueProvider>

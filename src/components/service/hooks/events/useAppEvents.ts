@@ -3,7 +3,7 @@ import { isSocketTransportError, socket } from '~/api/socket';
 import { getStoredAccount } from '~/api/account';
 import { isAndroidPlatform, rawTauriInvoke } from '~/api/runtime';
 
-export type AppEventType = 'save_comic' | 'created_tags' | 'reading_history' | 'extension_search_result' | 'extension_search_done' | 'comic_updated' | 'library.updated';
+export type AppEventType = 'save_comic' | 'created_tags' | 'reading_history' | 'extension_search_result' | 'extension_search_done' | 'comic_updated' | 'library.updated' | 'extension_installing';
 
 function nativeEvent<T>(operation: string, payload: unknown = null, operations?: unknown[]): Promise<T> {
   return rawTauriInvoke<T>('events', {
@@ -58,7 +58,7 @@ let subscribePromise: Promise<any> | null = null;
 function ensureSubscribed(): Promise<any> {
   if (!subscribePromise) {
     subscribePromise = invokeEvent('subscribe', {
-      types: ['save_comic', 'created_tags', 'reading_history', 'comic_updated', 'library.updated'],
+      types: ['save_comic', 'created_tags', 'reading_history', 'comic_updated', 'library.updated', 'extension_installing'],
     }).catch((error) => {
       subscribePromise = null;
       throw error;
@@ -98,6 +98,12 @@ export function subscribeReadingHistoryEvent(callback: (payload: any) => void): 
   });
 }
 
+export function subscribeExtensionInstallingEvent(callback: (payload: { extension_id: string; extension_name: string; is_update: boolean }) => void): () => void {
+  return subscribeAppEvents((type, payload) => {
+    if (type === 'extension_installing') callback(payload);
+  });
+}
+
 export function useSaveComicEvent(callback: (payload: any) => void): void {
   useEffect(() => subscribeSaveComicEvent(callback), [callback]);
 }
@@ -108,4 +114,8 @@ export function useCreatedTagsEvent(callback: (tags: any) => void): void {
 
 export function useReadingHistoryEvent(callback: (payload: any) => void): void {
   useEffect(() => subscribeReadingHistoryEvent(callback), [callback]);
+}
+
+export function useExtensionInstallingEvent(callback: (payload: { extension_id: string; extension_name: string; is_update: boolean }) => void): void {
+  useEffect(() => subscribeExtensionInstallingEvent(callback), [callback]);
 }

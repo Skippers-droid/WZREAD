@@ -27,6 +27,19 @@ fn is_external_extension_id(extension_id: &str) -> bool {
             .starts_with("lnreader:")
 }
 
+pub fn emit_extension_installing(extension_id: &str, extension_name: &str, is_update: bool) {
+    let event = json!({
+        "jsonrpc": "2.0",
+        "method": "extension_installing",
+        "params": {
+            "extension_id": extension_id,
+            "extension_name": extension_name,
+            "is_update": is_update,
+        }
+    });
+    crate::context::push_app_event(event);
+}
+
 fn active_source_link(pool: &DbPool) -> Result<String, String> {
     let conn = DbConn::get(pool).map_err(|e| {
         error!("Failed to get DB connection: {}", e);
@@ -524,6 +537,7 @@ pub async fn download_extension_with(
                 })
         };
         let link = source.as_ref().map(|source| source.source_link.clone());
+        emit_extension_installing(&extension_id, &extension_id, false);
         let result = if prefix == "lnreader:" {
             crate::commands::extensions::repositories::install_lnreader_plugin(
                 &extension_id,
@@ -597,6 +611,7 @@ pub async fn download_extension_with(
             .map(|id| id.to_string())
             .or_else(|| resolve_source_id_by_name(pool, source_name.as_deref()));
 
+        emit_extension_installing(&extension_id, &extension_id, false);
         return install_external_package(pool, &extension_id, resolved_id.as_deref(), false).await;
     }
 
@@ -720,7 +735,6 @@ pub(crate) async fn install_external_package(
     source_id: Option<&str>,
     update: bool,
 ) -> Result<Value, String> {
-    let _ = update;
     let (target_source_id, source_link, resolved_source_name) = {
         let conn = DbConn::get(pool).map_err(|error| error.to_string())?;
         let sources = SourceService::get_all_sources(&conn).map_err(|error| error.to_string())?;
