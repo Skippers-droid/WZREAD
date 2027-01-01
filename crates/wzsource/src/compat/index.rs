@@ -18,6 +18,7 @@ pub struct ExtensionDescriptor {
     pub id: String,
     pub name: String,
     pub version: String,
+    pub version_code: Option<i64>,
     pub icon_url: Option<String>,
     pub artifact_url: Option<String>,
     pub artifact_kind: ArtifactKind,
@@ -44,6 +45,7 @@ impl Default for ExtensionDescriptor {
             id: String::new(),
             name: String::new(),
             version: String::new(),
+            version_code: None,
             icon_url: None,
             artifact_url: None,
             artifact_kind: ArtifactKind::Unknown,
@@ -186,6 +188,13 @@ fn parse_extension(value: &Value) -> Result<ExtensionDescriptor> {
         .unwrap_or_else(|| id.clone());
     let version =
         map_string_field(object, &["versionName", "version", "version_name"]).unwrap_or_default();
+    let version_code = object
+        .get("code")
+        .and_then(|v| v.as_i64().or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok())))
+        .or_else(|| {
+            map_string_field(object, &["versionCode", "version_code"])
+                .and_then(|s| s.parse::<i64>().ok())
+        });
     let icon_url = map_string_field(object, &["iconUrl", "iconURL", "icon", "icon_url"])
         .or_else(|| string_field(resources, &["iconUrl", "iconURL", "icon"]))
         .map(|value| clean_url(&value));
@@ -245,6 +254,7 @@ fn parse_extension(value: &Value) -> Result<ExtensionDescriptor> {
         id,
         name,
         version,
+        version_code,
         icon_url,
         artifact_url,
         artifact_kind,
@@ -422,4 +432,32 @@ fn resolve_url(base: &reqwest::Url, value: &str, kind: ArtifactKind) -> String {
     base.join(&relative)
         .map(|url| url.to_string())
         .unwrap_or(relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_version_code_from_keiyoushi_index() {
+        let body = r#"[{"name":"Test Extension","pkg":"eu.kanade.tachiyomi.extension.all.test","apk":"test-v1.6.2.apk","code":106002,"version":"1.6.2","lang":"all","nsfw":0}]"#;
+        let entries = parse_extension_index(body).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].version_code, Some(106002));
+        assert_eq!(entries[0].version, "1.6.2");
+    }
+
+    #[test]
+    fn parses_version_code_as_string() {
+        let body = r#"[{"name":"Test","pkg":"test","versionCode":"106002","version":"1.6.2"}]"#;
+        let entries = parse_extension_index(body).unwrap();
+        assert_eq!(entries[0].version_code, Some(106002));
+    }
+
+    #[test]
+    fn no_version_code_when_absent() {
+        let body = r#"[{"name":"Test","pkg":"test","version":"1.0.0"}]"#;
+        let entries = parse_extension_index(body).unwrap();
+        assert_eq!(entries[0].version_code, None);
+    }
 }

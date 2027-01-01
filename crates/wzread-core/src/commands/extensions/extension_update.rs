@@ -93,7 +93,17 @@ async fn check_compat_updates(
         else {
             continue;
         };
-        if entry.version == ext.version.unwrap_or_default() {
+        let installed_version = ext.version.unwrap_or_default();
+        let has_update = if let Some(repo_code) = entry.version_code {
+            // Try to parse installed version as a version code for numeric comparison
+            installed_version
+                .parse::<i64>()
+                .map(|installed_code| repo_code > installed_code)
+                .unwrap_or_else(|_| entry.version != installed_version)
+        } else {
+            entry.version != installed_version
+        };
+        if !has_update {
             continue;
         }
         tracing::info!("Compatibility update available for {} in {}", native_id, source_name);
