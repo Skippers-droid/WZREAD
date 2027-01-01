@@ -3,11 +3,28 @@ use anyhow::{bail, Context, Result};
 use once_cell::sync::OnceCell;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderName, HeaderValue};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
+
+thread_local! {
+    static CONTINUATION_RESULT: RefCell<Option<Value>> = const { RefCell::new(None) };
+}
+
+pub fn set_continuation_result(value: Value) {
+    CONTINUATION_RESULT.with(|slot| *slot.borrow_mut() = Some(value));
+}
+
+pub fn take_continuation_result() -> Option<Value> {
+    CONTINUATION_RESULT.with(|slot| slot.borrow_mut().take())
+}
+
+pub fn clear_continuation_result() {
+    CONTINUATION_RESULT.with(|slot| *slot.borrow_mut() = None);
+}
 
 #[derive(Clone, Debug)]
 pub struct HostCall {
@@ -157,6 +174,9 @@ impl Host for ReqwestHost {
             "java.lang.Math" | "java.lang.StrictMath" => invoke_math(&call),
             "java.lang.Object" => invoke_object(&call),
             "java.lang.Class" => invoke_class(&call),
+            "java.lang.reflect.Field" => invoke_reflect_field(&call),
+            "java.lang.reflect.Method" => invoke_reflect_method(&call),
+            "kotlin.coroutines.Continuation" => invoke_continuation(&call),
             "java.util.ArrayList"
             | "java.util.List"
             | "java.util.Collection"
@@ -752,7 +772,114 @@ fn invoke_class(call: &HostCall) -> Result<Value> {
         "getName" => Ok(Value::String(dot_class(&class))),
         "getDescriptor" => Ok(Value::String(class)),
         "toString" => Ok(Value::String(class)),
+        "getDeclaredField" | "getField" => {
+            let name = call
+                .args
+                .first()
+                .map(string_value)
+                .transpose()?
+                .unwrap_or_default();
+            // Return a mock Field object with the name
+            Ok(object(
+                "java.lang.reflect.Field",
+                [
+                    ("name".to_string(), Value::String(name)),
+                    ("declaringClass".to_string(), Value::Class(class)),
+                ],
+            ))
+        }
+        "getDeclaredMethod" | "getMethod" => {
+            let name = call
+                .args
+                .first()
+                .map(string_value)
+                .transpose()?
+                .unwrap_or_default();
+            Ok(object(
+                "java.lang.reflect.Method",
+                [
+                    ("name".to_string(), Value::String(name)),
+                    ("declaringClass".to_string(), Value::Class(class)),
+                ],
+            ))
+        }
+        "getDeclaredFields" | "getFields" => Ok(Value::List(Vec::new())),
+        "getDeclaredMethods" | "getMethods" => Ok(Value::List(Vec::new())),
+        "getDeclaredConstructors" | "getConstructors" => Ok(Value::List(Vec::new())),
+        "getInterfaces" => Ok(Value::List(Vec::new())),
+        "getSuperclass" => Ok(Value::Class("Ljava/lang/Object;".to_string())),
+        "isInterface" => Ok(bool_value(false)),
+        "isArray" => Ok(bool_value(false)),
+        "isPrimitive" => Ok(bool_value(false)),
+        "isAssignableFrom" => Ok(bool_value(true)),
+        "forName" => Ok(Value::Class(
+            call.args
+                .first()
+                .map(string_value)
+                .transpose()?
+                .unwrap_or_default(),
+        )),
         _ => bail!("unsupported java.lang.Class method {}", call.name),
+    }
+}
+
+fn invoke_continuation(call: &HostCall) -> Result<Value> {
+    match call.name.as_str() {
+        "resumeWith" => {
+            // Capture the result from the coroutine
+            let result = call.args.first().cloned().unwrap_or(Value::Null);
+            set_continuation_result(result);
+            Ok(Value::Null)
+        }
+        "getContext" => {
+            // Return a mock CoroutineContext
+            Ok(object(
+                "kotlin.coroutines.CoroutineContext",
+                [("mock".to_string(), Value::Int(1))],
+            ))
+        }
+        _ => bail!("unsupported kotlin.coroutines.Continuation method {}", call.name),
+    }
+}
+
+fn invoke_reflect_field(call: &HostCall) -> Result<Value> {
+    let receiver = receiver_object(call)?;
+    match call.name.as_str() {
+        "getName" => Ok(receiver
+            .fields
+            .get("name")
+            .cloned()
+            .unwrap_or(Value::String(String::new()))),
+        "get" => {
+            // Return null for field access (fields aren't actually stored)
+            Ok(Value::Null)
+        }
+        "set" => Ok(Value::Null),
+        "setAccessible" => Ok(Value::Null),
+        "toString" => Ok(Value::String(
+            field_string(&receiver, "name").unwrap_or_default(),
+        )),
+        _ => bail!("unsupported java.lang.reflect.Field method {}", call.name),
+    }
+}
+
+fn invoke_reflect_method(call: &HostCall) -> Result<Value> {
+    let receiver = receiver_object(call)?;
+    match call.name.as_str() {
+        "getName" => Ok(receiver
+            .fields
+            .get("name")
+            .cloned()
+            .unwrap_or(Value::String(String::new()))),
+        "invoke" => {
+            // Mock method invocation - return null
+            Ok(Value::Null)
+        }
+        "setAccessible" => Ok(Value::Null),
+        "toString" => Ok(Value::String(
+            field_string(&receiver, "name").unwrap_or_default(),
+        )),
+        _ => bail!("unsupported java.lang.reflect.Method method {}", call.name),
     }
 }
 

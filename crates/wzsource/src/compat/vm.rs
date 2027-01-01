@@ -72,12 +72,33 @@ impl<'a> DexEngine<'a> {
         receiver: Option<Value>,
         args: Vec<Value>,
     ) -> Result<Value> {
-        let method = self
+        let method_index = self
             .dex
             .find_method(class_name, name, descriptor)
             .ok_or_else(|| anyhow::anyhow!("method {}.{} was not found", class_name, name))?;
+        let method_ref = self
+            .dex
+            .method(method_index as u16)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("method index {} out of bounds", method_index))?;
         let vm = Vm::with_limits(self.dex, self.host, self.limits);
-        vm.execute_method(method, receiver, args)
+        // Detect Kotlin suspend functions (last parameter is Continuation)
+        let is_suspend = method_ref
+            .parameter_types
+            .last()
+            .map(|p| p.contains("Continuation"))
+            .unwrap_or(false);
+        if is_suspend {
+            crate::compat::host::clear_continuation_result();
+            let mut suspend_args = args;
+            suspend_args.push(Value::object("kotlin.coroutines.Continuation"));
+            let _ = vm.execute_method(method_index, receiver, suspend_args);
+            if let Some(result) = crate::compat::host::take_continuation_result() {
+                return Ok(result);
+            }
+            return Ok(Value::Null);
+        }
+        vm.execute_method(method_index, receiver, args)
     }
 }
 
@@ -671,6 +692,7 @@ fn is_host_class(class_name: &str) -> bool {
         || class.starts_with("wzread.host.")
         || class.starts_with("eu.kanade.tachiyomi.")
         || class.starts_with("eu.kanade.mihon.")
+        || class.starts_with("kotlin.")
 }
 
 fn bool_value(value: bool) -> Value {

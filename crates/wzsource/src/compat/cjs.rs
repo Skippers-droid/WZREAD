@@ -89,6 +89,7 @@ pub fn page_result_from_value(value: &Value, page: i64) -> PageResult {
 pub fn list_item_from_value(item: &Value) -> ListItem {
     let id = item
         .get("id")
+        .or_else(|| item.get("url"))
         .map(|v| match v {
             Value::String(s) => s.clone(),
             other => other.to_string(),
@@ -103,7 +104,14 @@ pub fn list_item_from_value(item: &Value) -> ListItem {
         id,
         slug,
         title: string_field(item, "title"),
-        cover: string_field(item, "cover"),
+        cover: {
+            let cover = string_field(item, "cover");
+            if cover.is_empty() {
+                string_field(item, "thumbnail_url")
+            } else {
+                cover
+            }
+        },
         status: string_field(item, "status"),
         type_: string_field(item, "type"),
         kind: {

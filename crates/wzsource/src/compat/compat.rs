@@ -225,18 +225,17 @@ impl CompatRuntime {
         self.touch(&normalize_id(&src.0));
         let host = crate::compat::wzread_host(src.native_id());
         let create_entries = entries(&package, &["createSources"])?;
-        if create_entries.is_empty()
-            && (has_suspend_entry(&package, &["createSources"])
-                || has_suspend_entry(&package, operation_names(operation)))
-        {
-            return Err(SourceError::Unsupported(
-                "Kotlin coroutine compatibility sources are not supported".into(),
-            ));
-        }
         let mut last_error = None;
         for create in create_entries
             .into_iter()
-            .filter(|entry| entry.parameter_types.is_empty())
+            .filter(|entry| {
+                entry.parameter_types.is_empty()
+                    || entry
+                        .parameter_types
+                        .last()
+                        .map(|p| p.contains("Continuation"))
+                        .unwrap_or(false)
+            })
         {
             let receiver = if create.is_static {
                 None
@@ -253,11 +252,6 @@ impl CompatRuntime {
             let source = select_source(&sources, &src.native_id());
             let names = operation_names(operation);
             let candidates = entries(&package, &names)?;
-            if candidates.is_empty() && has_suspend_entry(&package, &names) {
-                return Err(SourceError::Unsupported(
-                    "Kotlin coroutine source operations are not supported".into(),
-                ));
-            }
             for candidate in candidates {
                 let Some(args) = arguments_for(&candidate, operation, &input) else {
                     continue;

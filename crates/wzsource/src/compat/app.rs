@@ -21,6 +21,20 @@ pub fn page_result(value: &Value, page: i64) -> Result<PageResult> {
     let value = value_to_json(value)?;
     let value = if value.is_array() {
         json!({ "data": value })
+    } else if let Some(obj) = value.as_object() {
+        // Handle Tachiyomi/Mihon MangasPage format: { mangas: [...], hasNextPage: bool }
+        if obj.contains_key("mangas") && !obj.contains_key("data") {
+            let mut normalized = serde_json::Map::new();
+            normalized.insert("data".to_string(), obj.get("mangas").cloned().unwrap_or(json!([])));
+            normalized.insert(
+                "has_more".to_string(),
+                obj.get("hasNextPage").cloned().unwrap_or(json!(false)),
+            );
+            normalized.insert("page".to_string(), json!(page));
+            JsonValue::Object(normalized)
+        } else {
+            value
+        }
     } else {
         value
     };
