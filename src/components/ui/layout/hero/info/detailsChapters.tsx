@@ -9,12 +9,18 @@ import {
   ListItem,
   ListItemText,
   ListItemButton,
+  Pagination,
 } from '@mui/material';
 import { ChapterDownloadButton } from './chapterDownloadButton';
 
 export interface DetailsChaptersProps {
   chapters?: any[];
   sortedChapters: any[];
+  totalChapters: number;
+  chapterPage: number;
+  chapterPerPage: number;
+  hasMoreChapters: boolean;
+  onChapterPageChange: (page: number) => void;
   extensionId?: string;
   id?: string;
   comicId?: number;
@@ -205,8 +211,12 @@ const ChapterRow = memo(
 
 export function DetailsChapters(props: DetailsChaptersProps) {
   const {
-    chapters = [],
     sortedChapters,
+    totalChapters,
+    chapterPage,
+    chapterPerPage,
+    hasMoreChapters,
+    onChapterPageChange,
     isInLibrary = false,
     isChapterDownloaded,
     sortOrder,
@@ -219,6 +229,8 @@ export function DetailsChapters(props: DetailsChaptersProps) {
 
   const handlersRef = useRef(props);
   handlersRef.current = props;
+  const totalPages = Math.max(1, Math.ceil(totalChapters / Math.max(1, chapterPerPage)));
+  const showPagination = totalPages > 1 || hasMoreChapters;
 
   return (
     <Box>
@@ -228,7 +240,7 @@ export function DetailsChapters(props: DetailsChaptersProps) {
             Chapters
           </Typography>
           <Chip
-            label={chapters.length || 0}
+            label={totalChapters || 0}
             size="small"
             sx={{
               bgcolor: 'action.hover',
@@ -298,6 +310,20 @@ export function DetailsChapters(props: DetailsChaptersProps) {
           })}
         </List>
       </Paper>
+      {showPagination && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
+          <Pagination
+            count={totalPages}
+            page={Math.min(chapterPage, totalPages)}
+            onChange={(_event, page) => onChapterPageChange(page)}
+            color="primary"
+            shape="rounded"
+            size="small"
+            aria-label="Chapter pages"
+            sx={{ '& .MuiPaginationItem-root': { color: 'text.secondary' } }}
+          />
+        </Box>
+      )}
     </Box>
   );
 }

@@ -107,10 +107,18 @@ pub enum FilterValue {
     Range { id: String, from: Option<f32>, to: Option<f32> },
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ListingKind {
+    #[default]
+    Default,
+    List,
+}
+
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listing {
     pub id: String,
     pub name: String,
+    pub kind: ListingKind,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

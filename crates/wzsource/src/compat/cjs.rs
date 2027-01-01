@@ -1,8 +1,9 @@
 use crate::bus::ExtensionBus;
-use crate::runtime::{
-    SourceFuture, SourceId, SourceResult, SourceRuntime, ChapterImagesResult, EngineKind,
+use crate::compat::{
+    SourceFuture, SourceId, SourceResult, SourceRuntime, EngineKind,
 };
-use crate::runtime::{BookInfo, Capabilities, SourceError, ChapterInfo, ListItem, PageResult};
+use crate::models::ChapterImagesResult;
+use crate::compat::{BookInfo, Capabilities, SourceError, ChapterInfo, ListItem, PageResult};
 use crate::models::{EpisodeStream, EpisodeStreamsResult, NovelChapterResult};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -46,7 +47,7 @@ impl CjsRuntime {
         mut params: Vec<Value>,
         page: i64,
     ) -> SourceResult<PageResult> {
-        let agent = crate::runtime::user_agent();
+        let agent = crate::compat::user_agent();
         if method == "search" {
             params.push(json!(agent));
         } else {
@@ -339,7 +340,7 @@ impl SourceRuntime for CjsRuntime {
     fn search<'a>(&'a self, src: &'a SourceId, query: &'a str) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             let value = self
-                .call(src, "search", vec![json!(query), json!(crate::runtime::user_agent())])
+                .call(src, "search", vec![json!(query), json!(crate::compat::user_agent())])
                 .await?;
             Ok(page_result_from_value(&value, 1))
         })
@@ -364,7 +365,7 @@ impl SourceRuntime for CjsRuntime {
                 .call(
                     src,
                     "getFiltered",
-                    vec![json!(filter), json!(crate::runtime::user_agent()), json!(page)],
+                    vec![json!(filter), json!(crate::compat::user_agent()), json!(page)],
                 )
                 .await?;
             Ok(page_result_from_value(&value, page))

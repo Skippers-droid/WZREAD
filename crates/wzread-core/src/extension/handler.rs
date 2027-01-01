@@ -1,5 +1,5 @@
 use anyhow::Result;
-use wzsource::runtime::SourceRuntime;
+use wzsource::compat::SourceRuntime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -98,7 +98,7 @@ impl ExtensionHandler {
             .clone()
     }
 
-    pub async fn invalidate() {
+    pub async fn invalidate_runtime() {
         let flags: Vec<Arc<Mutex<bool>>> = loaded_registry()
             .lock()
             .unwrap()
@@ -108,10 +108,15 @@ impl ExtensionHandler {
         for flag in flags {
             *flag.lock().await = false;
         }
-        crate::commands::source::invalidate_catalog_cache();
         ExtensionBus::invalidate_cache();
         crate::extension::provider::invalidate_provider_cache();
         wzsource::cache::invalidate_all();
+    }
+
+    pub async fn invalidate() {
+        Self::invalidate_runtime().await;
+        crate::commands::events::comics_event::invalidate_manga_info_cache();
+        crate::commands::source::invalidate_catalog_cache();
     }
 
     pub fn new(source_path: String, pool: DbPool, bus: Arc<ExtensionBus>) -> Self {
@@ -163,6 +168,7 @@ impl ExtensionHandler {
     }
 
     pub async fn load_extensions(&self) -> Result<()> {
+        crate::commands::settings::apply_compatibility_layer(&self.pool);
         let mut loaded = self.loaded.lock().await;
         if *loaded {
             return Ok(());
@@ -383,6 +389,14 @@ impl ExtensionHandler {
     }
 
     pub async fn get_source_extensions(&self) -> Result<Value> {
+        self.get_source_extensions_inner(false).await
+    }
+
+    pub async fn get_active_source_extensions(&self) -> Result<Value> {
+        self.get_source_extensions_inner(true).await
+    }
+
+    async fn get_source_extensions_inner(&self, active_only: bool) -> Result<Value> {
         let conn = crate::db::DbConn::get(&self.pool)?;
         let sources = SourceService::get_all_sources(&conn)?;
 
@@ -391,7 +405,7 @@ impl ExtensionHandler {
         let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         for source in &sources {
-            if !source.is_active {
+            if active_only && !source.is_active {
                 continue;
             }
             if let Some(builtin_id) = crate::extension::builtin::builtin_id_from_link(&source.source_link) {
@@ -517,7 +531,7 @@ impl ExtensionHandler {
         SettingsService::get_user_agent(&conn)
     }
 }
-fn page_json(page: wzsource::runtime::PageResult) -> Value {
+fn page_json(page: wzsource::compat::PageResult) -> Value {
     serde_json::to_value(page).unwrap_or_else(|_| json!({ "error": "serialization failed", "data": [] }))
 }
 
@@ -536,7 +550,7 @@ fn absolute_cover_url(source_link: &str, raw: &str) -> Option<String> {
     base.join(value).ok().map(|url| url.to_string())
 }
 
-fn book_json(info: wzsource::runtime::BookInfo) -> Value {
+fn book_json(info: wzsource::compat::BookInfo) -> Value {
     serde_json::to_value(info).unwrap_or_else(|_| json!({ "error": "serialization failed" }))
 }
 
@@ -545,9 +559,9 @@ impl ExtensionHandler {
         let agent = self.get_user_agent().await.unwrap_or_else(|_| {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36".to_string()
         });
-        wzsource::runtime::set_user_agent(&agent);
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        let page = wzsource::runtime::registry().search(&src, query).await?;
+        wzsource::compat::set_user_agent(&agent);
+        let src = wzsource::compat::SourceId::new(extension_id);
+        let page = wzsource::compat::registry().search(&src, query).await?;
         Ok(page_json(page))
     }
 
@@ -555,9 +569,9 @@ impl ExtensionHandler {
         let agent = self.get_user_agent().await.unwrap_or_else(|_| {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36".to_string()
         });
-        wzsource::runtime::set_user_agent(&agent);
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        let result = wzsource::runtime::registry().popular(&src, page).await?;
+        wzsource::compat::set_user_agent(&agent);
+        let src = wzsource::compat::SourceId::new(extension_id);
+        let result = wzsource::compat::registry().popular(&src, page).await?;
         Ok(page_json(result))
     }
 
@@ -565,9 +579,9 @@ impl ExtensionHandler {
         let agent = self.get_user_agent().await.unwrap_or_else(|_| {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36".to_string()
         });
-        wzsource::runtime::set_user_agent(&agent);
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        let result = wzsource::runtime::registry().latest(&src, page).await?;
+        wzsource::compat::set_user_agent(&agent);
+        let src = wzsource::compat::SourceId::new(extension_id);
+        let result = wzsource::compat::registry().latest(&src, page).await?;
         Ok(page_json(result))
     }
 
@@ -575,9 +589,9 @@ impl ExtensionHandler {
         let agent = self.get_user_agent().await.unwrap_or_else(|_| {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36".to_string()
         });
-        wzsource::runtime::set_user_agent(&agent);
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        let result = wzsource::runtime::registry().filtered(&src, filter, page).await?;
+        wzsource::compat::set_user_agent(&agent);
+        let src = wzsource::compat::SourceId::new(extension_id);
+        let result = wzsource::compat::registry().filtered(&src, filter, page).await?;
         Ok(page_json(result))
     }
 
@@ -585,15 +599,15 @@ impl ExtensionHandler {
         let agent = self.get_user_agent().await.unwrap_or_else(|_| {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36".to_string()
         });
-        wzsource::runtime::set_user_agent(&agent);
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        let result = wzsource::runtime::registry().pagination(&src, page).await?;
+        wzsource::compat::set_user_agent(&agent);
+        let src = wzsource::compat::SourceId::new(extension_id);
+        let result = wzsource::compat::registry().pagination(&src, page).await?;
         Ok(page_json(result))
     }
 
     pub(crate) async fn runtime_book(&self, extension_id: &str, book: &str) -> Result<Value> {
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        let info = wzsource::runtime::registry().manga_info(&src, book).await?;
+        let src = wzsource::compat::SourceId::new(extension_id);
+        let info = wzsource::compat::registry().manga_info(&src, book).await?;
         Ok(book_json(info))
     }
 }

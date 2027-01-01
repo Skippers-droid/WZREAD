@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -27,7 +27,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import SearchIcon from '@mui/icons-material/Search';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import { fetchComics, getReadingHistory, deleteReadingHistory, deleteAllReadingHistory } from '~/components';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 interface HistoryItem {
   extension_id: string;
@@ -44,22 +44,69 @@ interface HistoryItem {
 export function History() {
   const theme = useTheme();
   const navigate = useNavigate();
-  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
   const [deletingAll, setDeletingAll] = useState(false);
-  const rawHistoryRef = useRef<any[] | null>(null);
 
-  const filteredItems = historyItems.filter((item) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      item.comic_title.toLowerCase().includes(q) ||
-      item.title.toLowerCase().includes(q) ||
-      item.id.toLowerCase().includes(q)
-    );
+  const { data: comics = [], isLoading: comicsLoading, refetch: refetchComics } = useQuery({
+    queryKey: ['comics'],
+    queryFn: () => fetchComics(),
+    staleTime: 5 * 60 * 1000,
   });
+  const {
+    data: allHistory = [],
+    isLoading: historyLoading,
+    error: historyError,
+    refetch: refetchHistory,
+  } = useQuery({
+    queryKey: ['readingHistory'],
+    queryFn: getReadingHistory,
+    staleTime: 30 * 1000,
+  });
+
+  const historyItems = useMemo<HistoryItem[]>(() => {
+    const comicIndex = new Map<string, any>();
+    for (const comic of comics ?? []) {
+      const extId = String(comic.extension_id ?? '').toLowerCase();
+      for (const value of [comic.ext_id, comic.slug, comic.id != null ? String(comic.id) : undefined]) {
+        if (value != null) comicIndex.set(`${extId}::${String(value).toLowerCase()}`, comic);
+      }
+    }
+    const rows = (Array.isArray(allHistory) ? allHistory : []).map((item: any) => {
+      const comic = comicIndex.get(
+        `${String(item.extension_id ?? '').toLowerCase()}::${String(item.ext_id ?? '').toLowerCase()}`,
+      );
+      let lastRead = item.last_read ?? null;
+      if (!lastRead && item.history) {
+        const entries = Object.values(item.history) as any[];
+        if (entries.length > 0) lastRead = entries[0];
+      }
+      if (!lastRead) return null;
+      return {
+        extension_id: item.extension_id,
+        id: item.ext_id,
+        chapter_number: lastRead.chapter_number,
+        chapter_slug: lastRead.chapter_slug,
+        title: lastRead.title || `Chapter ${lastRead.chapter_number}`,
+        page_number: lastRead.page_number || 1,
+        read_at: lastRead.read_at || item.updated_at || new Date().toISOString(),
+        comic_title: comic?.title || 'Unknown Comic',
+        cover: comic?.cover || comic?.cover_url || item.cover || lastRead.cover || '',
+      } as HistoryItem;
+    }).filter(Boolean) as HistoryItem[];
+    rows.sort((a, b) => new Date(b.read_at).getTime() - new Date(a.read_at).getTime());
+    return rows;
+  }, [allHistory, comics]);
+
+  const filteredItems = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return historyItems;
+    return historyItems.filter((item) =>
+      item.comic_title.toLowerCase().includes(query)
+      || item.title.toLowerCase().includes(query)
+      || item.id.toLowerCase().includes(query),
+    );
+  }, [historyItems, searchQuery]);
 
   const handleDeleteAllHistory = async () => {
     if (historyItems.length === 0) return;
@@ -67,86 +114,14 @@ export function History() {
     try {
       setDeletingAll(true);
       await deleteAllReadingHistory();
-      setHistoryItems([]);
       setSearchQuery('');
+      await queryClient.invalidateQueries({ queryKey: ['readingHistory'] });
     } catch (err) {
       console.error('Failed to delete all history:', err);
-      setError('Failed to delete reading history');
     } finally {
       setDeletingAll(false);
     }
   };
-
-  const { data: comics, isLoading: comicsLoading } = useQuery({
-    queryKey: ['comics'],
-    queryFn: () => fetchComics(),
-    staleTime: 5 * 60 * 1000,
-  });
-
-  useEffect(() => {
-    const loadHistory = async () => {
-      try {
-        setError(null);
-        
-        const allHistory = rawHistoryRef.current ?? (await getReadingHistory());
-        rawHistoryRef.current = allHistory;
-
-                const comicIndex = new Map<string, any>();
-                for (const c of comics ?? []) {
-                  const extId = String(c.extension_id ?? '').toLowerCase();
-                  for (const v of [c.ext_id, c.slug, c.id != null ? String(c.id) : undefined]) {
-                    if (v != null) comicIndex.set(`${extId}::${String(v).toLowerCase()}`, c);
-                  }
-                }
-
-                const formattedHistory: HistoryItem[] = allHistory.map((item: any) => {
-                  const comic = comicIndex.get(
-                    `${String(item.extension_id ?? '').toLowerCase()}::${String(item.ext_id ?? '').toLowerCase()}`,
-                  );
-          
-          let lastRead = null;
-          if (item.last_read) {
-            lastRead = item.last_read;
-          } else if (item.history) {
-            const entries = Object.values(item.history);
-            if (entries.length > 0) {
-              lastRead = entries[0];
-            }
-          }
-          
-          if (!lastRead) return null;
-          
-          return {
-            extension_id: item.extension_id,
-            id: item.ext_id,
-            chapter_number: lastRead.chapter_number,
-            chapter_slug: lastRead.chapter_slug,
-            title: lastRead.title || `Chapter ${lastRead.chapter_number}`,
-            page_number: lastRead.page_number || 1,
-            read_at: lastRead.read_at || item.updated_at || new Date().toISOString(),
-            comic_title: comic?.title || 'Unknown Comic',
-            // Library comic cover first, then the cover stored in the
-            // reading history itself (works read straight from an
-            // extension may never have been added to the library).
-            cover: comic?.cover || comic?.cover_url || item.cover || lastRead.cover || '',
-          };
-        }).filter(Boolean) as HistoryItem[];
-
-        formattedHistory.sort((a, b) => 
-          new Date(b.read_at).getTime() - new Date(a.read_at).getTime()
-        );
-
-        setHistoryItems(formattedHistory);
-      } catch (err) {
-        console.error('Failed to load history:', err);
-        setError('Failed to load reading history');
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    void loadHistory();
-  }, [comics]);
 
   const handleContinueReading = (item: HistoryItem) => {
     navigate(`/chapter/${encodeURIComponent(item.extension_id)}/${encodeURIComponent(item.id)}/${encodeURIComponent(String(item.chapter_number))}`);
@@ -156,10 +131,9 @@ export function History() {
     if (!confirm(`Remove "${item.comic_title}" from reading history?`)) return;
     try {
       await deleteReadingHistory(item.extension_id, item.id);
-      setHistoryItems(prev => prev.filter(h => !(h.extension_id === item.extension_id && h.id === item.id)));
+      await queryClient.invalidateQueries({ queryKey: ['readingHistory'] });
     } catch (err) {
       console.error('Failed to delete history:', err);
-      setError('Failed to delete history');
     }
   };
 
@@ -167,16 +141,14 @@ export function History() {
     try {
       const date = new Date(dateString);
       if (isNaN(date.getTime())) return 'Recently';
-      
       const now = new Date();
       const diffMs = now.getTime() - date.getTime();
       const diffMin = Math.floor(diffMs / 60000);
-      const diffHour = Math.floor(diffMin / 60);
-      const diffDay = Math.floor(diffHour / 24);
-      const diffWeek = Math.floor(diffDay / 7);
-      const diffMonth = Math.floor(diffDay / 30);
-      const diffYear = Math.floor(diffDay / 365);
-
+      const diffHour = Math.floor(diffMs / 3600000);
+      const diffDay = Math.floor(diffMs / 86400000);
+      const diffWeek = Math.floor(diffMs / 604800000);
+      const diffMonth = Math.floor(diffMs / 2592000000);
+      const diffYear = Math.floor(diffMs / 31536000000);
       if (diffMin < 1) return 'Just now';
       if (diffMin < 60) return `${diffMin}m ago`;
       if (diffHour < 24) return `${diffHour}h ago`;
@@ -189,23 +161,23 @@ export function History() {
     }
   };
 
-  const isLoadingState = isLoading || comicsLoading;
+  const isLoadingState = historyLoading || comicsLoading;
 
   if (isLoadingState) {
     return (
-      <Box sx={{ display: 'flex', height: '100vh', justifyContent: 'center', alignItems: 'center' }}>
+      <Box sx={{ display: 'flex', minHeight: 240, justifyContent: 'center', alignItems: 'center' }}>
         <CircularProgress sx={{ color: theme.palette.primary.main }} />
       </Box>
     );
   }
 
-  if (error) {
+  if (historyError) {
     return (
       <Box sx={{ p: 3 }}>
         <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
+          Failed to load reading history
         </Alert>
-        <Button variant="contained" onClick={() => window.location.reload()}>
+        <Button variant="contained" onClick={() => { void refetchHistory(); void refetchComics(); }}>
           Retry
         </Button>
       </Box>

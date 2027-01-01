@@ -9,9 +9,17 @@ export interface Source {
 }
 
 export interface SourceWithExtensions extends Source {
-  loaded_extensions: string | null
-  loaded_extensions_active: string | null
-  loaded_extension_ids: string | null
+  loaded_extensions?: string | null
+  loaded_extensions_active?: string | null
+  loaded_extension_ids?: string | null
+  extensions?: Array<{
+    id: string
+    name?: string
+    kind?: string
+    is_active?: boolean
+    is_loaded?: boolean
+    download_status?: string
+  }>
 }
 
 export interface Comic {

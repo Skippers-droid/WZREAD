@@ -7,6 +7,7 @@ pub mod http_client;
 pub mod models;
 pub mod paths;
 pub mod services;
+pub mod server;
 pub mod sync;
 pub mod theme;
 

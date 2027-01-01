@@ -14,7 +14,7 @@ pub async fn events(
     payload: Option<Value>,
     operations: Option<Vec<Value>>,
 ) -> Result<Value, String> {
-    wzread_server::router::call_session(
+    wzread_core::server::router::call_session(
         session,
         _state_bus.inner().clone(),
         operation,

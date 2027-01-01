@@ -490,23 +490,40 @@ pub async fn download_extension_with(
         } else {
             "aidoku:"
         };
-        let link = {
+        let requested_source_id = source_id
+            .as_deref()
+            .and_then(|id| id.parse::<i64>().ok());
+        let source = {
             let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             let sources = SourceService::get_all_sources(&conn).map_err(|e| e.to_string())?;
             sources
-                .into_iter()
-                .find(|s| s.is_active && s.source_link.starts_with(prefix))
-                .or_else(|| None)
-                .map(|s| s.source_link)
+                .iter()
+                .find(|source| {
+                    requested_source_id == Some(source.id)
+                        && source.is_active
+                        && source.source_link.starts_with(prefix)
+                })
+                .cloned()
                 .or_else(|| {
-                    let conn = DbConn::get(pool).ok()?;
-                    let sources = SourceService::get_all_sources(&conn).ok()?;
                     sources
-                        .into_iter()
-                        .find(|s| s.source_link.starts_with(prefix))
-                        .map(|s| s.source_link)
+                        .iter()
+                        .find(|source| requested_source_id == Some(source.id))
+                        .cloned()
+                })
+                .or_else(|| {
+                    sources
+                        .iter()
+                        .find(|source| source.is_active && source.source_link.starts_with(prefix))
+                        .cloned()
+                })
+                .or_else(|| {
+                    sources
+                        .iter()
+                        .find(|source| source.source_link.starts_with(prefix))
+                        .cloned()
                 })
         };
+        let link = source.as_ref().map(|source| source.source_link.clone());
         let result = if prefix == "lnreader:" {
             crate::commands::extensions::repositories::install_lnreader_plugin(
                 &extension_id,
@@ -521,6 +538,54 @@ pub async fn download_extension_with(
             .await
         }
         .map_err(|e| format!("Failed to install extension: {}", e))?;
+
+        if let (Ok(mut conn), Some(source)) = (DbConn::get(pool), source) {
+            let source_id = source.id;
+            let item = crate::models::ExtensionListItem {
+                name: result
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or(&extension_id)
+                    .to_string(),
+                id: result
+                    .get("extension_id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or(&extension_id)
+                    .to_string(),
+                version: result
+                    .get("version")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                description: result
+                    .get("description")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                author: result
+                    .get("author")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                cover: result
+                    .get("cover")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+                is_active: true,
+                is_loaded: true,
+                download_status: "completed".to_string(),
+                source_name: source.source_name,
+                source_id: Some(source_id),
+                kind: if prefix == "lnreader:" { "novel" } else { "comic" }.to_string(),
+                extension_type: prefix.trim_end_matches(':').to_string(),
+            };
+            if let Err(error) = SourceService::save_loaded_extensions(&mut conn, source_id, &[item]) {
+                error!(
+                    "Failed to persist installed extension {}: {}",
+                    extension_id, error
+                );
+            }
+        }
         crate::extension::ExtensionHandler::invalidate().await;
         return Ok(result);
     }

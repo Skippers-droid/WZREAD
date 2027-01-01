@@ -260,6 +260,10 @@ export function BackupRestoreForm() {
         void readPromise
           .then((content) => {
             const name = path.split(/[\\/]/).pop() || (isBinaryDrop ? 'backup.tachibk' : 'backup.json');
+            if (lowerPath.endsWith('.html')) {
+              void handleImportBookmarks(new File([content], name, { type: 'text/html' }));
+              return;
+            }
             if (isBinaryDrop) {
               const bytes = Uint8Array.from(atob(content), (c) => c.charCodeAt(0));
               void handleImportManga(new File([bytes], name, { type: 'application/octet-stream' }));
@@ -628,11 +632,20 @@ export function BackupRestoreForm() {
             Import
           </Typography>
           <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: { xs: 1.5, sm: 2 } }}>
-            Import a WZREAD backup JSON, a Mihon/Tachiyomi .tachibk backup, or an external json.
+            Import a WZREAD backup JSON, a Mihon/Tachiyomi .tachibk backup, an external JSON, or bookmarks HTML.
             Comics imported without a source are stored as unmigrated. Run Auto-migrate to
             assign them to a source.
           </Typography>
           {createImportDropzone()}
+          <Box sx={{ mt: 3, pt: 2, borderTop: `1px solid ${theme.palette.divider}` }}>
+            <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold', mb: 1 }}>
+              Import Bookmarks
+            </Typography>
+            <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: { xs: 1.5, sm: 2 } }}>
+              Drop or tap to choose a Netscape bookmarks HTML file (&lt;!DOCTYPE NETSCAPE-Bookmark-file-1&gt;). Bookmarked manga URLs will be imported as unmigrated comics.
+            </Typography>
+            {createImportBookmarksDropzone()}
+          </Box>
         </Paper>
       )}
 
@@ -812,16 +825,6 @@ export function BackupRestoreForm() {
               )}
             </Box>
           )}
-          <Box sx={{ mt: 3, pt: 2, borderTop: `1px solid ${theme.palette.divider}` }}>
-            <Typography variant="h6" sx={{ color: theme.palette.text.primary, fontWeight: 'bold', mb: 1 }}>
-              Import Bookmarks
-            </Typography>
-            <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: { xs: 1.5, sm: 2 } }}>
-              Drop or tap to choose a Netscape bookmarks HTML file (&lt;!DOCTYPE NETSCAPE-Bookmark-file-1&gt;). Bookmarked manga URLs will be imported as unmigrated comics.
-            </Typography>
-            {createImportBookmarksDropzone()}
-          </Box>
-
           <Box sx={{ mt: 3 }}>
             <UnmigratedComics />
           </Box>

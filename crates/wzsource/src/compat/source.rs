@@ -1,10 +1,3 @@
-pub mod aidoku;
-pub mod cjs;
-pub mod lnreader;
-pub mod paperback;
-pub mod registry;
-pub mod compat;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -310,10 +303,10 @@ pub trait SourceRuntime: Send + Sync {
     }
 }
 
-static ENGINES: OnceLock<registry::RuntimeRegistry> = OnceLock::new();
+static ENGINES: OnceLock<crate::compat::registry::RuntimeRegistry> = OnceLock::new();
 
-pub fn registry() -> &'static registry::RuntimeRegistry {
-    ENGINES.get_or_init(registry::RuntimeRegistry::new)
+pub fn registry() -> &'static crate::compat::registry::RuntimeRegistry {
+    ENGINES.get_or_init(crate::compat::registry::RuntimeRegistry::new)
 }
 
 static USER_AGENT: OnceLock<RwLock<String>> = OnceLock::new();

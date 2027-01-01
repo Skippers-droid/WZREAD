@@ -6,51 +6,13 @@ import BarChartIcon from '@mui/icons-material/BarChart';
 import { fetchStatistics } from '~/components';
 import { subscribeAppEvents } from '~/components/service/hooks/events/useAppEvents';
 
-function formatDay(date: string): string {
-  const parsed = new Date(`${date}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return date;
-  return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-function ActivityChart({ days }: { days: { date: string; chapters: number }[] }) {
-  const theme = useTheme();
-  if (!days.length) {
-    return (
-      <Typography variant="h4" sx={{ color: theme.palette.text.disabled, textAlign: 'center', py: 4, fontWeight: 'bold' }}>
-        0
-      </Typography>
-    );
-  }
-  const max = Math.max(...days.map((d) => d.chapters), 1);
-  const width = Math.min(680, days.length * 26);
-  const barWidth = 100 / days.length;
-  return (
-    <Box sx={{ width: '100%', maxWidth: 680, mx: 'auto', px: 1 }}>
-      <svg viewBox={`0 0 ${width} 120`} width="100%" height={120} preserveAspectRatio="none" role="img" aria-label="Chapters read per day">
-        {days.map((day, index) => {
-          const height = Math.max(2, (day.chapters / max) * 108);
-          return (
-            <g key={day.date}>
-              <rect
-                x={(index * barWidth * width) + barWidth * width * 0.12}
-                y={112 - height}
-                width={barWidth * width * 0.76}
-                height={height}
-                rx={2}
-                fill={theme.palette.primary.main}
-                opacity={0.85}
-              />
-              {(days.length <= 16 || index % Math.ceil(days.length / 12) === 0) && (
-                <text x={index * barWidth * width + barWidth * width / 2} y={119} textAnchor="middle" fontSize={7} fill={theme.palette.text.secondary}>
-                  {formatDay(day.date)}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-    </Box>
-  );
+function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
 }
 
 export function Statistics() {
@@ -70,14 +32,6 @@ export function Statistics() {
   }, [queryClient]);
 
   const stats = data ?? {};
-  const formatDuration = (seconds: number): string => {
-    const s = Math.max(0, Math.round(seconds || 0));
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    if (m < 60) return `${m}m`;
-    const h = Math.floor(m / 60);
-    return `${h}h ${m % 60}m`;
-  };
   const cards: { label: string; value: number | string }[] = [
     { label: 'Chapters read', value: stats.total_chapters_read ?? 0 },
     { label: 'Titles read', value: stats.unique_comics ?? 0 },
@@ -113,54 +67,35 @@ export function Statistics() {
         </Box>
       ) : (
         <Box sx={{ width: '100%', maxWidth: 720, display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <Box
-            sx={{
-              display: 'flex',
-              justifyContent: 'center',
-              gap: { xs: 1.5, sm: 3 },
-              flexWrap: 'wrap',
-            }}
-          >
-            {cards.map((card) => (
-              <Paper
-                key={card.label}
-                elevation={0}
-                sx={{
-                  flex: '1 1 160px',
-                  maxWidth: 200,
-                  textAlign: 'center',
-                  py: { xs: 2, sm: 3 },
-                  bgcolor: theme.palette.glass.main,
-                  backdropFilter: 'blur(18px) saturate(140%)',
-                  borderRadius: 2,
-                  border: `1px solid ${theme.palette.divider}`,
-                }}
-              >
-                <Typography variant="h4" sx={{ color: theme.palette.primary.main, fontWeight: 'bold' }}>
-                  {card.value}
-                </Typography>
-                <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
-                  {card.label}
-                </Typography>
-              </Paper>
-            ))}
-          </Box>
-
           <Paper
             elevation={0}
             sx={{
               p: { xs: 2, sm: 3 },
+              textAlign: 'center',
               bgcolor: theme.palette.glass.main,
               backdropFilter: 'blur(18px) saturate(140%)',
               borderRadius: 2,
               border: `1px solid ${theme.palette.divider}`,
-              textAlign: 'center',
             }}
           >
-            <Typography variant="h6" sx={{ color: theme.palette.text.primary, mb: 2 }}>
-              Reading activity
+            <Typography variant="h6" sx={{ color: theme.palette.text.primary, mb: 1 }}>
+              Library overview
             </Typography>
-            <ActivityChart days={stats.days ?? []} />
+            <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mb: 2 }}>
+              Reading, library, download, tracking, and read-time totals in one place.
+            </Typography>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: '1fr 1fr 1fr' }, gap: 1.5 }}>
+              {cards.map((card) => (
+                <Paper key={card.label} elevation={0} sx={{ p: 2, textAlign: 'center', border: `1px solid ${theme.palette.divider}` }}>
+                  <Typography variant="h5" sx={{ color: theme.palette.primary.main, fontWeight: 'bold' }}>
+                    {card.value}
+                  </Typography>
+                  <Typography variant="body2" sx={{ color: theme.palette.text.secondary, mt: 0.5 }}>
+                    {card.label}
+                  </Typography>
+                </Paper>
+              ))}
+            </Box>
           </Paper>
 
           <Paper
@@ -182,7 +117,7 @@ export function Statistics() {
               </Typography>
             ) : (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                {(stats.top_comics ?? []).map((comic: any) => (
+                {(stats.top_comics ?? []).map((comic: any, index: number) => (
                   <Box
                     key={`${comic.extension_id}:${comic.ext_id}`}
                     component={Link}
@@ -199,7 +134,7 @@ export function Statistics() {
                     }}
                   >
                     <Typography sx={{ width: 24, textAlign: 'center', color: theme.palette.primary.main, fontWeight: 'bold' }}>
-                      {(stats.top_comics ?? []).indexOf(comic) + 1}
+                      {index + 1}
                     </Typography>
                     <Avatar
                       variant="rounded"

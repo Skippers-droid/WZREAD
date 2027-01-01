@@ -68,6 +68,7 @@ pub async fn dispatch(
                     .map_err(|e| e.to_string())?;
             SettingsService::save_user_settings(&conn, &settings).map_err(|e| e.to_string())?;
             crate::commands::settings::apply_extension_site_policy();
+            crate::commands::settings::apply_compatibility_layer(pool);
             Ok(Value::Null)
         }
         "get_user_agent" => {
@@ -95,6 +96,9 @@ pub async fn dispatch(
                 return Ok(Value::Null);
             }
             SettingsService::set_setting(&conn, &key, &value).map_err(|e| e.to_string())?;
+            if key == "compatibility_layer" {
+                crate::commands::settings::apply_compatibility_layer(pool);
+            }
             if key == "allow_unchecked_extension_sites" {
                 crate::commands::settings::apply_extension_site_policy();
             }

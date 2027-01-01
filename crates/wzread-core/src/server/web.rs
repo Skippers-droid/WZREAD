@@ -8,9 +8,9 @@ use futures_util::stream::StreamExt;
 use once_cell::sync::Lazy;
 use serde_json::{json, Value};
 
-use wzread_core::accounts;
-use wzread_core::accounts::system as system_db;
-use wzread_core::db::DbConn;
+use crate::accounts;
+use crate::accounts::system as system_db;
+use crate::db::DbConn;
 
 use super::auth;
 
@@ -488,7 +488,7 @@ pub async fn extension_fetch_api(
         .and_then(accounts::context_for_session)
         .map(|ctx| ctx.account_id);
     let handle = tokio::task::spawn_blocking(move || {
-        match wzread_core::extension::http_proxy::extension_fetch(id, extension_id, url, opts) {
+        match crate::extension::http_proxy::extension_fetch(id, extension_id, url, opts) {
             Ok(value) => serde_json::to_value(value)
                 .map_err(|_| "extension fetch serialization failed".to_string()),
             Err(error) => Err(serde_json::to_value(error)
@@ -498,7 +498,7 @@ pub async fn extension_fetch_api(
     });
     let joined = match account_id {
         Some(account_id) => {
-            wzread_core::context::CURRENT_ACCOUNT
+            crate::context::CURRENT_ACCOUNT
                 .scope(account_id, handle)
                 .await
         }
@@ -533,7 +533,7 @@ pub async fn upload_avatar_api(
         Err(response) => return response,
     };
     let account_id = ctx.account_id;
-    let result = wzread_core::context::CURRENT_ACCOUNT
+    let result = crate::context::CURRENT_ACCOUNT
         .scope(
             account_id,
             tokio::task::spawn_blocking(move || {
@@ -570,11 +570,11 @@ pub async fn upload_backup_api(
         Err(response) => return response,
     };
     let pool = ctx.pool.clone();
-    let result = wzread_core::context::CURRENT_ACCOUNT
+    let result = crate::context::CURRENT_ACCOUNT
         .scope(
             ctx.account_id,
             tokio::task::spawn_blocking(move || {
-                wzread_core::commands::events::backup_event::import_backup_bytes(&pool, &bytes)
+                crate::commands::events::backup_event::import_backup_bytes(&pool, &bytes)
             }),
         )
         .await;
@@ -610,11 +610,11 @@ pub async fn backup_export_api(
     });
     let include = include.filter(|items| !items.is_empty());
     let pool = ctx.pool.clone();
-    let result = wzread_core::context::CURRENT_ACCOUNT
+    let result = crate::context::CURRENT_ACCOUNT
         .scope(
             ctx.account_id,
             tokio::task::spawn_blocking(move || {
-                wzread_core::commands::events::backup_event::get_backup_data_value(
+                crate::commands::events::backup_event::get_backup_data_value(
                     &pool,
                     include.as_deref(),
                 )
@@ -717,7 +717,7 @@ async fn media_api(
     if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.starts_with('\\') {
         return HttpResponse::BadRequest().finish();
     }
-    let Some(base) = wzread_core::paths::app_data_dir() else {
+    let Some(base) = crate::paths::app_data_dir() else {
         return HttpResponse::NotFound().finish();
     };
     let Ok(base_canon) = std::fs::canonicalize(&base) else {
@@ -781,11 +781,11 @@ async fn spa(req: HttpRequest) -> HttpResponse {
     let path = req.uri().path().trim_start_matches('/').to_string();
 
     if !path.is_empty() {
-        if let Some((mime_type, bytes)) = wzread_core::context::resolve_asset(&path) {
+        if let Some((mime_type, bytes)) = crate::context::resolve_asset(&path) {
             return HttpResponse::Ok().content_type(mime_type).body(bytes);
         }
     }
-    if let Some((mime_type, bytes)) = wzread_core::context::resolve_asset("index.html") {
+    if let Some((mime_type, bytes)) = crate::context::resolve_asset("index.html") {
         return HttpResponse::Ok().content_type(mime_type).body(bytes);
     }
 
@@ -821,7 +821,7 @@ async fn theme_asset(req: HttpRequest) -> HttpResponse {
     }
     let path = req.uri().path().trim_start_matches('/').to_string();
     let rest = path.strip_prefix("theme/").unwrap_or(&path);
-    let response = wzread_core::theme::serve_theme_pack("GET", &format!("/{}", rest));
+    let response = crate::theme::serve_theme_pack("GET", &format!("/{}", rest));
     HttpResponse::build(
         actix_web::http::StatusCode::from_u16(response.status)
             .unwrap_or(actix_web::http::StatusCode::OK),

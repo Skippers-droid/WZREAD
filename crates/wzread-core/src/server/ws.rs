@@ -8,7 +8,7 @@ use futures_util::stream::StreamExt;
 
 use super::protocol::{ClientFrame, ServerFrame};
 use super::{auth, hub};
-use wzread_core::accounts::{self, sessions, system as system_db, AccountContext};
+use crate::accounts::{self, sessions, system as system_db, AccountContext};
 
 const DEFAULT_MAX_FRAME_BYTES: usize = 24 * 1024 * 1024;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -253,7 +253,7 @@ async fn handle_conn(
                         "extension.response" => {
                             if let Some(request_id) = frame.id.clone() {
                                 match super::hub().claim_response(&request_id, conn_id) {
-                                    Some(_) => wzread_core::context::dispatch_extension_response(
+                                    Some(_) => crate::context::dispatch_extension_response(
                                         request_id,
                                         frame.payload,
                                     ),
@@ -372,7 +372,7 @@ async fn handle_conn(
     let orphaned = hub().unregister_conn(conn_id);
     super::search::cancel_for_conn(conn_id);
     for request_id in orphaned {
-        wzread_core::context::dispatch_extension_response(
+        crate::context::dispatch_extension_response(
             request_id,
             serde_json::json!({ "error": "requesting device disconnected" }),
         );
@@ -380,7 +380,7 @@ async fn handle_conn(
 }
 
 pub(crate) async fn read_setting(
-    pool: Option<&wzread_core::db::DbPool>,
+    pool: Option<&crate::db::DbPool>,
     payload: &serde_json::Value,
     is_host: bool,
 ) -> Result<serde_json::Value, String> {
@@ -393,7 +393,7 @@ pub(crate) async fn read_setting(
                 .map(|value| value.unwrap_or(serde_json::Value::Null));
         }
         if !is_host
-            && wzread_core::services::store::is_sensitive_key(key)
+            && crate::services::store::is_sensitive_key(key)
         {
             return Ok(serde_json::Value::Null);
         }
@@ -408,16 +408,16 @@ pub(crate) async fn read_setting(
                     .collect()
             });
         let pool = pool.ok_or_else(|| "Sign in to a profile first".to_string())?;
-        return wzread_core::commands::settings::get_settings_section(pool, section, include.as_deref());
+        return crate::commands::settings::get_settings_section(pool, section, include.as_deref());
     }
     if let Some(key) = payload.get("key").and_then(|v| v.as_str()) {
         let pool = pool.ok_or_else(|| "Sign in to a profile first".to_string())?;
-        let conn = wzread_core::db::DbConn::get(pool).map_err(|e| e.to_string())?;
-        if wzread_core::services::store::is_sensitive_key(key) {
+        let conn = crate::db::DbConn::get(pool).map_err(|e| e.to_string())?;
+        if crate::services::store::is_sensitive_key(key) {
             let stored = accounts::sensitive_get(pool, key)?;
             return Ok(serde_json::Value::String(stored));
         }
-        let value = wzread_core::services::SettingsService::get_setting::<serde_json::Value>(&conn, key)
+        let value = crate::services::SettingsService::get_setting::<serde_json::Value>(&conn, key)
             .map_err(|e| e.to_string())?;
         return Ok(value.unwrap_or(serde_json::Value::Null));
     }
@@ -425,7 +425,7 @@ pub(crate) async fn read_setting(
 }
 
 pub(crate) async fn write_setting(
-    pool: Option<&wzread_core::db::DbPool>,
+    pool: Option<&crate::db::DbPool>,
     payload: &serde_json::Value,
     is_host: bool,
 ) -> Result<(), String> {
@@ -438,7 +438,7 @@ pub(crate) async fn write_setting(
         return Err("settings.set requires a key".to_string());
     }
     let mut value = payload.get("value").cloned().unwrap_or(serde_json::Value::Null);
-    if wzread_core::services::store::is_sensitive_key(&key) {
+    if crate::services::store::is_sensitive_key(&key) {
         let pool = pool.ok_or_else(|| "Sign in to a profile first".to_string())?;
         let plain = value.as_str().map(|s| s.to_string()).unwrap_or_default();
         accounts::sensitive_set(pool, &key, &plain)?;
@@ -450,7 +450,7 @@ pub(crate) async fn write_setting(
         }
         system_db::set_host_setting(&key, &value)?;
         if key == "allow_unchecked_extension_sites" || key == "web_access_enabled" {
-            wzread_core::commands::settings::apply_extension_site_policy();
+            crate::commands::settings::apply_extension_site_policy();
         }
         return Ok(());
     }
@@ -472,7 +472,7 @@ pub(crate) async fn write_setting(
         }
     }
     let pool = pool.ok_or_else(|| "Sign in to a profile first".to_string())?;
-    let conn = wzread_core::db::DbConn::get(pool).map_err(|e| e.to_string())?;
-    wzread_core::services::SettingsService::set_setting(&conn, &key, &value).map_err(|e| e.to_string())?;
+    let conn = crate::db::DbConn::get(pool).map_err(|e| e.to_string())?;
+    crate::services::SettingsService::set_setting(&conn, &key, &value).map_err(|e| e.to_string())?;
     Ok(())
 }

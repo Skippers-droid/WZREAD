@@ -33,23 +33,36 @@ where
 }
 
 pub(crate) fn external_data_dir() -> Option<std::path::PathBuf> {
-    with_storage_saver_class(|env, class, activity| {
-        let result = env
-            .call_static_method(
-                class,
-                "externalDataDir",
-                "(Landroid/content/Context;)Ljava/lang/String;",
-                &[JValue::Object(activity)],
-            )
-            .ok()?;
-        let value = result.l().ok()?;
-        let text: String = env.get_string(&value.into()).ok()?.into();
-        if text.trim().is_empty() {
-            None
-        } else {
-            Some(std::path::PathBuf::from(text))
-        }
-    })
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(ctx.vm() as *mut _) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { JObject::from_raw(ctx.context() as *mut _) };
+    let null = JObject::null();
+    let base = env
+        .call_method(
+            &activity,
+            "getExternalFilesDir",
+            "(Ljava/lang/String;)Ljava/io/File;",
+            &[JValue::Object(&null)],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    if base.as_raw().is_null() {
+        return None;
+    }
+    let path = env
+        .call_method(&base, "getAbsolutePath", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let text: String = env.get_string(&path.into()).ok()?.into();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let dir = std::path::PathBuf::from(text).join("WZREAD");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
 }
 
 pub(crate) fn save_to_downloads(filename: &str, text: &str) -> Option<String> {

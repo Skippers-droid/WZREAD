@@ -119,6 +119,21 @@ pub fn apply_extension_site_policy() {
     crate::extension::http_proxy::set_allow_unchecked_sites(enabled);
 }
 
+pub fn apply_compatibility_layer(pool: &DbPool) {
+    let Ok(conn) = DbConn::get(pool) else {
+        return;
+    };
+    let Ok(Some(value)) = SettingsService::get_setting::<Value>(&conn, "compatibility_layer") else {
+        return;
+    };
+    if let Some(layer) = value
+        .as_str()
+        .and_then(wzsource::compat::layer::parse_compat_layer)
+    {
+        wzsource::compat::layer::set_compat_layer(layer);
+    }
+}
+
 pub async fn get_settings(session: Option<String>, section: String) -> Result<Value, String> {
     let pool = crate::accounts::pool_for_session(session.as_deref())?;
     get_settings_section(&pool, &section, None)
@@ -130,6 +145,7 @@ pub fn get_settings_section(
     include: Option<&[String]>,
 ) -> Result<Value, String> {
     let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+    apply_compatibility_layer(pool);
 
     match section {
         "all" => {

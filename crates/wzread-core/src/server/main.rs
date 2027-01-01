@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use wzread_server::config::ServerConfig;
+use wzread_core::server::config::ServerConfig;
 
 #[actix_web::main]
 async fn main() {
@@ -12,11 +12,11 @@ async fn main() {
         .init();
 
     let config = ServerConfig::parse();
-    if let Err(error) = wzread_server::run(config) {
+    if let Err(error) = wzread_core::server::run(config) {
         eprintln!("wzread-server failed to start: {}", error);
         std::process::exit(1);
     }
 
     let _ = tokio::signal::ctrl_c().await;
-    wzread_server::shutdown();
+    wzread_core::server::shutdown();
 }

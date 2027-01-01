@@ -8,7 +8,8 @@ use std::path::Path;
 const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DEX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CLASS_BYTES: usize = 16 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES: usize = 128;
+const MAX_ARCHIVE_ENTRIES: usize = 4096;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageKind {
@@ -91,6 +92,15 @@ impl Package {
         self.dex_files.first()
     }
 
+    pub fn dex_for_class(&self, class_name: &str) -> Option<&DexFile> {
+        let normalized = crate::compat::java::normalize_class_name(class_name);
+        self.dex_files.iter().find(|dex| {
+            dex.classes().iter().any(|class| {
+                crate::compat::java::normalize_class_name(&class.class_name) == normalized
+            })
+        })
+    }
+
     fn from_archive(name: String, bytes: &[u8], kind: PackageKind) -> Result<Self> {
         if bytes.len() > MAX_PACKAGE_BYTES {
             bail!("package exceeds the {} byte limit", MAX_PACKAGE_BYTES);
@@ -102,6 +112,7 @@ impl Package {
         }
         let mut dex_files = Vec::new();
         let mut class_files = Vec::new();
+        let mut total_uncompressed = 0u64;
         for index in 0..archive.len() {
             let mut entry = archive
                 .by_index(index)
@@ -120,6 +131,10 @@ impl Package {
             };
             if entry.size() > limit as u64 {
                 bail!("archive entry {} exceeds the size limit", entry_name);
+            }
+            total_uncompressed = total_uncompressed.saturating_add(entry.size());
+            if total_uncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+                bail!("package exceeds the uncompressed archive size limit");
             }
             let mut content = Vec::new();
             entry

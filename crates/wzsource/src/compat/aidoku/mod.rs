@@ -3,7 +3,7 @@ pub mod host;
 pub mod package;
 
 use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
-use crate::runtime::{
+use crate::compat::{
     unsupported, BookInfo, Capabilities, ChapterInfo, EngineKind, ListItem, PageResult,
     SourceError, SourceFuture, SourceId, SourceResult, SourceRuntime,
 };
@@ -124,11 +124,12 @@ impl AidokuRuntime {
         let memory = instance
             .get_memory(&store, "memory")
             .ok_or_else(|| SourceError::Other("Aidoku module has no memory export".into()))?;
-        if let Ok(start) = instance.get_typed_func::<(), ()>(&store, "start") {
-            start
-                .call(&mut store, ())
-                .map_err(|e| SourceError::Other(format!("Aidoku start failed: {}", e)))?;
-        }
+        let start = instance
+            .get_typed_func::<(), ()>(&store, "start")
+            .map_err(|e| SourceError::Other(format!("Aidoku start signature is invalid: {}", e)))?;
+        start
+            .call(&mut store, ())
+            .map_err(|e| SourceError::Other(format!("Aidoku start failed: {}", e)))?;
         Ok(ActiveInstance {
             store,
             instance,
@@ -343,6 +344,7 @@ fn free_result(store: &mut Store<host::HostState>, instance: Instance, ptr: i32)
 
 fn map_export_error(code: i32) -> SourceError {
     let message = match code {
+        -1 => "source returned an invalid descriptor error",
         -2 => "source returned an unimplemented error",
         -3 => "source returned a request error",
         -4 => "source returned an HTML error",
@@ -351,6 +353,7 @@ fn map_export_error(code: i32) -> SourceError {
         -7 => "source returned a UTF-8 error",
         -8 => "source returned a JSON parse error",
         -9 => "source returned a deserialize error",
+        -10 => "source returned a request error",
         _ => "source returned an unknown error",
     };
     SourceError::Other(message.to_string())
@@ -538,7 +541,9 @@ impl SourceRuntime for AidokuRuntime {
     fn search<'a>(&'a self, src: &'a SourceId, query: &'a str) -> SourceFuture<'a, PageResult> {
         Box::pin(async move {
             self.load_state(src)?;
-            let query_desc = abi::encode(&query.to_string());
+            // Aidoku's search export reads a raw UTF-8 string descriptor;
+            // Option<String> is the trait-level API, not the wire format.
+            let query_desc = query.as_bytes().to_vec();
             let filters_desc = abi::encode(&Vec::<abi::FilterValue>::new());
             let payload = self.with_instance(src, |active, _| {
                 let store = &mut active.store;
@@ -779,9 +784,17 @@ fn postcard_to_json(payload: &[u8]) -> Option<Value> {
 impl AidokuRuntime {
     async fn listing(&self, src: &SourceId, listing_id: &str, page: i64) -> SourceResult<PageResult> {
         self.load_state(src)?;
+        let listing_name = match listing_id {
+            "popular" => "Popular",
+            "latest" => "Latest Updates",
+            "new" => "New Releases",
+            "trending" => "Trending",
+            other => other,
+        };
         let listing_desc = abi::encode(&abi::Listing {
             id: listing_id.to_string(),
-            name: String::new(),
+            name: listing_name.to_string(),
+            kind: abi::ListingKind::Default,
         });
         let payload = self.with_instance(src, |active, _| {
             let mem = active.memory;

@@ -57,6 +57,13 @@ export interface UseDetailsReturn {
   handleRemoveFromLibrary: () => Promise<void>;
   getChapterStatus: (chapter: any) => { read: boolean; page_number: number | undefined };
   chaptersWithStatus: any[];
+  chapterPage: number;
+  setChapterPage: (page: number) => void;
+  chapterSort: 'asc' | 'desc';
+  setChapterSort: (sort: 'asc' | 'desc') => void;
+  chapterPerPage: number;
+  chapterTotal: number;
+  hasMoreChapters: boolean;
 }
 
 export function useDetails(): UseDetailsReturn {
@@ -79,6 +86,16 @@ export function useDetails(): UseDetailsReturn {
   const [trackingModalOpen, setTrackingModalOpen] = useState(false);
   const [chapterLocks, setChapterLocks] = useState<Record<string, boolean>>({});
   const fetchedChapterKeys = useRef<Set<string>>(new Set());
+  const [chapterPage, setChapterPage] = useState(1);
+  const [chapterSort, setChapterSort] = useState<'asc' | 'desc'>('desc');
+  const chapterPerPage = 100;
+
+  useEffect(() => {
+    setChapterPage(1);
+    setChapterSort('desc');
+    setChapterLocks({});
+    fetchedChapterKeys.current.clear();
+  }, [extensionId, id]);
 
   const { data: detailsBundle } = useQuery({
     queryKey: ['detailsBundle', extensionId, id],
@@ -88,10 +105,19 @@ export function useDetails(): UseDetailsReturn {
   });
 
   const { data: comicDetails, isLoading, error: comicDetailsError } = useQuery({
-    queryKey: ['comicDetails', extensionId, id],
-    queryFn: () => fetchComicDetails(extensionId || '', id || ''),
+    queryKey: ['comicDetails', extensionId, id, chapterPage, chapterSort],
+    queryFn: () =>
+      fetchComicDetails(extensionId || '', id || '', true, {
+        page: chapterPage,
+        perPage: chapterPerPage,
+        sort: chapterSort,
+      }),
     enabled: !!extensionId && !!id,
     staleTime: 5 * 60 * 1000,
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey;
+      return key?.[1] === extensionId && key?.[2] === id ? previous : undefined;
+    },
   });
 
   const sourceExtensions = detailsBundle?.sourceExtensions;
@@ -309,19 +335,24 @@ export function useDetails(): UseDetailsReturn {
       return;
     }
 
-    const comicDetailsKey = ['comicDetails', extensionId, id] as const;
+    const comicDetailsKey = ['comicDetails', extensionId, id, chapterPage, chapterSort] as const;
     const previousDetails = queryClient.getQueryData<any>(comicDetailsKey);
     try {
       setIsSaving(true);
       const chapterList: any[] = mangaData.chapters || [];
-      let latestChapter: number | null = null;
-      let latestChapterDate: string | null = null;
-      for (const chapter of chapterList) {
-        const n = parseFloat(chapter.number ?? chapter.chapter ?? chapter.id);
-        if (!isNaN(n) && (latestChapter === null || n > latestChapter)) {
-          latestChapter = n;
-          latestChapterDate =
-            chapter.date || chapter.release_date || chapter.published_at || chapter.chapter_date || null;
+      let latestChapter: number | null =
+        mangaData.latest_chapter != null && Number.isFinite(Number(mangaData.latest_chapter))
+          ? Number(mangaData.latest_chapter)
+          : null;
+      let latestChapterDate: string | null = mangaData.latest_chapter_date || null;
+      if (latestChapter === null) {
+        for (const chapter of chapterList) {
+          const n = parseFloat(chapter.number ?? chapter.chapter ?? chapter.id);
+          if (!isNaN(n) && (latestChapter === null || n > latestChapter)) {
+            latestChapter = n;
+            latestChapterDate =
+              chapter.date || chapter.release_date || chapter.published_at || chapter.chapter_date || null;
+          }
         }
       }
       queryClient.setQueryData(comicDetailsKey, (old: any) => ({
@@ -349,7 +380,7 @@ export function useDetails(): UseDetailsReturn {
         id: id || '',
         slug: mangaData.slug || mangaData.id || id || '',
         title: mangaData.title || 'Untitled',
-        alt_title: mangaData.altTitle || '',
+        alt_title: mangaData.alt_title ?? mangaData.altTitle ?? '',
         author: mangaData.author || '',
         description: mangaData.description || '',
         cover: mangaData.cover || '',
@@ -392,7 +423,7 @@ export function useDetails(): UseDetailsReturn {
 
   const handleRemoveFromLibrary = async () => {
     if (!existingComic) return;
-    const comicDetailsKey = ['comicDetails', extensionId, id] as const;
+    const comicDetailsKey = ['comicDetails', extensionId, id, chapterPage, chapterSort] as const;
     const previousDetails = queryClient.getQueryData<any>(comicDetailsKey);
     const previousSavedId = savedComicId;
     setSavedComicId(null);
@@ -447,6 +478,8 @@ export function useDetails(): UseDetailsReturn {
       is_locked: chapter.is_locked === true || chapterLocks[key] === true,
     };
   });
+  const chapterTotal = Number(mangaData?.chapter_total ?? mangaData?.chapters?.length ?? 0);
+  const hasMoreChapters = mangaData?.has_more_chapters === true;
 
   return {
     theme,
@@ -489,5 +522,12 @@ export function useDetails(): UseDetailsReturn {
     handleRemoveFromLibrary,
     getChapterStatus,
     chaptersWithStatus,
+    chapterPage,
+    setChapterPage,
+    chapterSort,
+    setChapterSort,
+    chapterPerPage,
+    chapterTotal,
+    hasMoreChapters,
   };
 }

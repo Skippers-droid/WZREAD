@@ -52,7 +52,7 @@ export interface DownloadedChapter {
 export function fetchDownloadedChapters(
   comicTitle?: string,
 ): Promise<{ success: boolean; comic_title: string; count: number; chapters: DownloadedChapter[] } | null> {
-  return socketRequest('chapter.downloads', comicTitle ? { comic_title: comicTitle } : {});
+  return invokeEvent<any>('chapter.downloads', comicTitle ? { comic_title: comicTitle } : {}, 5_000);
 }
 
 export function deleteChapterDownload(data: DownloadChapterInput): Promise<any> {

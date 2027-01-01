@@ -121,8 +121,7 @@ impl HostState {
     }
 
     pub fn store_string(&mut self, value: &str) -> i32 {
-        let encoded = postcard::to_allocvec(&value).unwrap_or_default();
-        self.store_encoded(encoded)
+        self.store_encoded(value.as_bytes().to_vec())
     }
 }
 
@@ -215,11 +214,35 @@ fn write_memory(caller: &mut Caller<'_, HostState>, ptr: u32, bytes: &[u8]) -> b
     mem.write(caller, ptr as usize, bytes).is_ok()
 }
 
-fn rid_encoded(caller: &Caller<'_, HostState>, rid: i32) -> Vec<u8> {
-    match caller.data().store.get(&rid) {
-        Some(StoreItem::Encoded(bytes)) => bytes.clone(),
-        _ => Vec::new(),
+fn buffer_bytes(caller: &Caller<'_, HostState>, rid: i32) -> Option<Vec<u8>> {
+    if rid <= 0 {
+        return None;
     }
+    if caller.data().store.contains_key(&rid) {
+        return match caller.data().store.get(&rid) {
+            Some(StoreItem::Encoded(bytes)) => Some(bytes.clone()),
+            _ => None,
+        };
+    }
+
+    // Export arguments are descriptors in Wasm memory. Host-returned strings
+    // use RIDs, so accept both representations in the std buffer imports.
+    let ptr = rid as u32;
+    let header = read_memory(caller, ptr, 8);
+    if header.len() < 8 {
+        return None;
+    }
+    let len = i32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    if len < 8 {
+        return None;
+    }
+    let payload_len = (len - 8) as u32;
+    let payload_ptr = ptr.checked_add(8)?;
+    let payload = read_memory(caller, payload_ptr, payload_len);
+    if payload.len() != payload_len as usize {
+        return None;
+    }
+    Some(payload)
 }
 
 pub fn register_imports(linker: &mut wasmi::Linker<HostState>) -> Result<(), String> {
@@ -274,7 +297,9 @@ pub fn register_imports(linker: &mut wasmi::Linker<HostState>) -> Result<(), Str
             "std",
             "buffer_len",
             |caller: Caller<'_, HostState>, rid: i32| -> i32 {
-                rid_encoded(&caller, rid).len() as i32
+                buffer_bytes(&caller, rid)
+                    .map(|data| data.len() as i32)
+                    .unwrap_or(-1)
             },
         )
         .map_err(|e| e.to_string())?;
@@ -283,7 +308,9 @@ pub fn register_imports(linker: &mut wasmi::Linker<HostState>) -> Result<(), Str
             "std",
             "read_buffer",
             |mut caller: Caller<'_, HostState>, rid: i32, ptr: i32, size: i32| -> i32 {
-                let data = rid_encoded(&caller, rid);
+                let Some(data) = buffer_bytes(&caller, rid) else {
+                    return -1;
+                };
                 if size < 0 || size as usize > data.len() {
                     return -3;
                 }
@@ -470,7 +497,7 @@ fn send_request(caller: &mut Caller<'_, HostState>, rid: i32) -> i32 {
             req.timeout,
         )
     };
-    let fetched = net::fetch_blocking(&source, method, &url, &headers, body, timeout);
+    let fetched = net::fetch_blocking(&source, method.clone(), &url, &headers, body, timeout);
     match fetched {
         Ok(fetched) => {
             let response = NetResponse {
@@ -486,7 +513,17 @@ fn send_request(caller: &mut Caller<'_, HostState>, rid: i32) -> i32 {
             caller.data_mut().optional.insert(resp_rid, rid);
             0
         }
-        Err(_) => -10,
+        Err(error) => {
+            tracing::warn!(
+                "Aidoku request failed for source {} (rid {}): {} {}",
+                source,
+                rid,
+                method,
+                url
+            );
+            tracing::debug!("Aidoku request error: {}", error);
+            -10
+        },
     }
 }
 
@@ -782,6 +819,39 @@ where
     let doc = caller.data().docs.get(&dom_id)?;
     let node = doc.tree.get(node)?;
     Some(f(node.value()))
+}
+
+fn html_children(
+    caller: &mut Caller<'_, HostState>,
+    rid: i32,
+    elements_only: bool,
+) -> i32 {
+    let list = {
+        let Some((dom_id, node_id)) = caller.data().nodes.get(&rid).copied() else {
+            return -1;
+        };
+        let Some(doc) = caller.data().docs.get(&dom_id) else {
+            return -1;
+        };
+        let Some(tree_node) = doc.tree.get(node_id) else {
+            return -1;
+        };
+        tree_node
+            .children()
+            .filter(|child| {
+                !elements_only || matches!(child.value(), scraper::Node::Element(_))
+            })
+            .map(|child| (dom_id, child.id()))
+            .collect::<Vec<_>>()
+    };
+    let list_rid = caller.data_mut().next_rid();
+    let len = list.len() as i32;
+    caller
+        .data_mut()
+        .store
+        .insert(list_rid, StoreItem::NodeList(list));
+    caller.data_mut().optional.insert(list_rid, len);
+    list_rid
 }
 
 fn register_html(linker: &mut wasmi::Linker<HostState>) -> Result<(), String> {
@@ -1147,25 +1217,16 @@ fn register_html(linker: &mut wasmi::Linker<HostState>) -> Result<(), String> {
             "html",
             "children",
             |mut caller: Caller<'_, HostState>, rid: i32| -> i32 {
-                let children = caller.data().nodes.get(&rid).and_then(|(dom, node)| {
-                    let doc = caller.data().docs.get(dom)?;
-                    let tree_node = doc.tree.get(*node)?;
-                    Some(
-                        tree_node
-                            .children()
-                            .map(|c| (*dom, c.id()))
-                            .collect::<Vec<_>>(),
-                    )
-                });
-                let list_rid = caller.data_mut().next_rid();
-                let list = children.unwrap_or_default();
-                let len = list.len() as i32;
-                caller
-                    .data_mut()
-                    .store
-                    .insert(list_rid, StoreItem::NodeList(list));
-                caller.data_mut().optional.insert(list_rid, len);
-                list_rid
+                html_children(&mut caller, rid, true)
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    linker
+        .func_wrap(
+            "html",
+            "child_nodes",
+            |mut caller: Caller<'_, HostState>, rid: i32| -> i32 {
+                html_children(&mut caller, rid, false)
             },
         )
         .map_err(|e| e.to_string())?;
@@ -1174,8 +1235,26 @@ fn register_html(linker: &mut wasmi::Linker<HostState>) -> Result<(), String> {
             "html",
             "kind",
             |caller: Caller<'_, HostState>, rid: i32| -> i32 {
-                let _ = caller.data().nodes.get(&rid);
-                1
+                if matches!(caller.data().store.get(&rid), Some(StoreItem::NodeList(_))) {
+                    return 6;
+                }
+                let Some((dom_id, node_id)) = caller.data().nodes.get(&rid).copied() else {
+                    return -1;
+                };
+                let Some(doc) = caller.data().docs.get(&dom_id) else {
+                    return -1;
+                };
+                let Some(tree_node) = doc.tree.get(node_id) else {
+                    return -1;
+                };
+                match tree_node.value() {
+                    scraper::Node::Document => 7,
+                    scraper::Node::Fragment => 7,
+                    scraper::Node::Element(_) => 5,
+                    scraper::Node::Text(_) => 2,
+                    scraper::Node::Comment(_) => 4,
+                    _ => 1,
+                }
             },
         )
         .map_err(|e| e.to_string())?;

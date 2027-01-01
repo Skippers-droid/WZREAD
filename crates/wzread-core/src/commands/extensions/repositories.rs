@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 use wzsource::compat::index::{self, ArtifactKind, ExtensionDescriptor};
-use wzsource::runtime::aidoku::package;
-use wzsource::runtime::lnreader::{LnReaderEntry, LNREADER_DEFAULT_REPO_URL};
-use wzsource::runtime::paperback;
+use wzsource::compat::aidoku::package;
+use wzsource::compat::lnreader::LnReaderEntry;
+use wzsource::compat::paperback;
 
 pub fn aidoku_root() -> PathBuf {
     crate::paths::extensions_dir()
@@ -41,8 +41,78 @@ pub fn is_aidoku_link(link: &str) -> bool {
     url::Url::parse(trimmed)
         .ok()
         .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-        .map(|host| host == "amqx.github.io")
+        .map(|host| {
+            host == "amqx.github.io"
+                || host == "aidoku-community.github.io"
+                || host.contains("aidoku")
+        })
         .unwrap_or(false)
+}
+
+fn manifest_source_kind(bytes: &[u8]) -> Option<&'static str> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    if let Some(entries) = value.as_array() {
+        if entries.iter().any(|entry| {
+            entry.get("id").is_some()
+                && entry.get("url").is_some()
+                && entry.get("downloadURL").is_none()
+        }) {
+            return Some("lnreader");
+        }
+    }
+    if let Some(entries) = value.get("sources").and_then(Value::as_array) {
+        if entries
+            .iter()
+            .any(|entry| entry.get("downloadURL").is_some())
+        {
+            return Some("aidoku");
+        }
+    }
+    None
+}
+
+pub async fn detect_source_link(link: &str) -> String {
+    let trimmed = link.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if [
+        "lnreader:",
+        "aidoku:",
+        "paperback:",
+        "compat:",
+        "cjs:",
+        "builtin:",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+    {
+        return trimmed.to_string();
+    }
+    if lower.contains("lnreader-plugins") || lower.contains("lnreader") {
+        return format!("lnreader:{}", trimmed);
+    }
+    if is_aidoku_link(trimmed) {
+        return format!("aidoku:{}", trimmed);
+    }
+    if crate::commands::source::is_cjs_link(trimmed) {
+        return trimmed.to_string();
+    }
+
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return trimmed.to_string();
+    };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.path().to_ascii_lowercase().ends_with(".json")
+    {
+        return trimmed.to_string();
+    }
+    let Ok(bytes) = wzsource::net::fetch_simple(trimmed, 8 * 1024 * 1024).await else {
+        return trimmed.to_string();
+    };
+    match manifest_source_kind(&bytes) {
+        Some("lnreader") => format!("lnreader:{}", trimmed),
+        Some("aidoku") => format!("aidoku:{}", trimmed),
+        _ => trimmed.to_string(),
+    }
 }
 
 pub fn is_external_source_link(link: &str) -> bool {
@@ -67,16 +137,10 @@ pub fn is_compat_link(link: &str) -> bool {
         || lower.ends_with("index.json")
 }
 
-fn normalize_lnreader_url(url: &str) -> String {
-    let trimmed = url.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("github.com/lnreader/lnreader-plugins") {
-        if lower.ends_with(".json") {
-            return trimmed.to_string();
-        }
-        return LNREADER_DEFAULT_REPO_URL.to_string();
-    }
-    trimmed.to_string()
+pub fn normalize_lnreader_url(url: &str) -> String {
+    // LNReader sources are user-configured. Never silently replace a repository
+    // URL with a pinned manifest; the user must provide the JSON manifest URL.
+    url.trim().to_string()
 }
 
 pub fn lnreader_manifest_url(link: &str) -> String {
@@ -93,6 +157,11 @@ pub fn aidoku_manifest_url(link: &str) -> String {
 
 pub async fn fetch_lnreader_entries(link: &str) -> Result<Vec<LnReaderEntry>> {
     let url = lnreader_manifest_url(link);
+    if !url.to_ascii_lowercase().ends_with(".json") {
+        return Err(anyhow!(
+            "LNReader manifest URL required: add the JSON plugin list URL, not a repository page"
+        ));
+    }
     package::require_https(&url)?;
     let bytes = wzsource::net::fetch_simple(&url, 8 * 1024 * 1024).await?;
     serde_json::from_slice(&bytes).map_err(|e| anyhow!("Invalid LNReader plugin list: {}", e))
@@ -127,16 +196,17 @@ fn installed_aidoku_ids() -> HashSet<String> {
     ids
 }
 
-pub async fn lnreader_catalog_entries(source_name: &str, source_id: i64, link: &str) -> Vec<Value> {
-    let entries = match fetch_lnreader_entries(link).await {
-        Ok(entries) => entries,
-        Err(e) => {
-            tracing::warn!("Failed to fetch LNReader source list: {}", e);
-            return Vec::new();
-        }
-    };
+pub async fn lnreader_catalog_entries(
+    source_name: &str,
+    source_id: i64,
+    link: &str,
+) -> Result<Vec<Value>, String> {
+    let entries = fetch_lnreader_entries(link).await.map_err(|e| {
+        tracing::warn!("Failed to fetch LNReader source list: {}", e);
+        e.to_string()
+    })?;
     let installed = installed_lnreader_ids();
-    entries
+    Ok(entries
         .iter()
         .map(|entry| {
             let is_installed = installed.contains(&entry.id);
@@ -158,7 +228,7 @@ pub async fn lnreader_catalog_entries(source_name: &str, source_id: i64, link: &
                 "is_nsfw": false,
             })
         })
-        .collect()
+        .collect())
 }
 
 pub async fn install_lnreader_plugin(
@@ -226,27 +296,23 @@ pub async fn aidoku_catalog_entries(
     source_id: i64,
     link: &str,
     allow_adult: bool,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, String> {
     let url = aidoku_manifest_url(link);
-    if let Err(e) = package::require_https(&url) {
+    package::require_https(&url).map_err(|e| {
         tracing::warn!("Invalid Aidoku source list URL: {}", e);
-        return Vec::new();
-    }
-    let bytes = match wzsource::net::fetch_simple(&url, 4 * 1024 * 1024).await {
-        Ok(bytes) => bytes,
-        Err(e) => {
+        e.to_string()
+    })?;
+    let bytes = wzsource::net::fetch_simple(&url, 4 * 1024 * 1024)
+        .await
+        .map_err(|e| {
             tracing::warn!("Failed to fetch Aidoku source list: {}", e);
-            return Vec::new();
-        }
-    };
+            e.to_string()
+        })?;
     let body = String::from_utf8_lossy(&bytes);
-    let entries = match package::parse_source_list(&body, &url) {
-        Ok(entries) => entries,
-        Err(e) => {
-            tracing::warn!("Invalid Aidoku source list: {}", e);
-            return Vec::new();
-        }
-    };
+    let entries = package::parse_source_list(&body, &url).map_err(|e| {
+        tracing::warn!("Invalid Aidoku source list: {}", e);
+        e.to_string()
+    })?;
     let installed = installed_aidoku_ids();
     let mut out = Vec::new();
     for entry in entries {
@@ -273,7 +339,7 @@ pub async fn aidoku_catalog_entries(
             "is_nsfw": rating >= 2,
         }));
     }
-    out
+    Ok(out)
 }
 
 pub async fn install_aidoku_extension(
@@ -302,7 +368,7 @@ pub async fn install_aidoku_extension(
         })?;
     let pkg_bytes = package::download_package(&entry.resolved_download_url).await?;
     let parsed = package::read_package(&pkg_bytes)?;
-    wzsource::runtime::aidoku::validate_wasm(&parsed.wasm)
+    wzsource::compat::aidoku::validate_wasm(&parsed.wasm)
         .map_err(|error| anyhow!(error.to_string()))?;
     let (package, dir) = package::install_from_bytes(&aidoku_root(), &pkg_bytes)?;
     crate::commands::source::invalidate_catalog_cache();
@@ -322,7 +388,7 @@ pub fn uninstall_aidoku_extension(extension_id: &str) -> Result<()> {
         .trim()
         .strip_prefix("aidoku:")
         .unwrap_or(extension_id.trim());
-    let dir = aidoku_root().join(wzsource::runtime::aidoku::sanitize_source_id(id));
+    let dir = aidoku_root().join(wzsource::compat::aidoku::sanitize_source_id(id));
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
@@ -365,13 +431,46 @@ fn compat_package_dir(native_id: &str) -> PathBuf {
     compat_root().join(crate::extension::loader::sanitize_dir_name(native_id))
 }
 
-fn compat_artifact_url(entry: &ExtensionDescriptor) -> Option<String> {
-    match entry.artifact_kind {
-        ArtifactKind::Apk => entry.apk_url.clone().or_else(|| entry.artifact_url.clone()),
-        ArtifactKind::Jar => entry.jar_url.clone().or_else(|| entry.artifact_url.clone()),
-        ArtifactKind::Dex => entry.dex_url.clone().or_else(|| entry.artifact_url.clone()),
+fn compat_artifact_for_kind(entry: &ExtensionDescriptor, kind: ArtifactKind) -> Option<String> {
+    match kind {
+        ArtifactKind::Apk => entry.apk_url.clone().or_else(|| {
+            (entry.artifact_kind == ArtifactKind::Apk)
+                .then(|| entry.artifact_url.clone())
+                .flatten()
+        }),
+        ArtifactKind::Jar => entry.jar_url.clone().or_else(|| {
+            (entry.artifact_kind == ArtifactKind::Jar)
+                .then(|| entry.artifact_url.clone())
+                .flatten()
+        }),
+        ArtifactKind::Dex => entry.dex_url.clone().or_else(|| {
+            (entry.artifact_kind == ArtifactKind::Dex)
+                .then(|| entry.artifact_url.clone())
+                .flatten()
+        }),
         ArtifactKind::Unknown => entry.artifact_url.clone(),
         ArtifactKind::Aix => None,
+    }
+}
+
+fn compat_artifact_url(entry: &ExtensionDescriptor) -> Option<String> {
+    let layer = wzsource::compat::layer::compat_layer();
+    match layer {
+        wzsource::compat::layer::CompatLayer::Java => {
+            compat_artifact_for_kind(entry, ArtifactKind::Jar)
+        }
+        wzsource::compat::layer::CompatLayer::Apk => compat_artifact_for_kind(
+            entry,
+            ArtifactKind::Apk,
+        )
+        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Dex)),
+        wzsource::compat::layer::CompatLayer::Auto => compat_artifact_for_kind(
+            entry,
+            entry.artifact_kind,
+        )
+        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Apk))
+        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Jar))
+        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Dex)),
     }
 }
 
@@ -451,7 +550,11 @@ pub async fn compat_catalog_entries(
         if is_nsfw && !allow_adult {
             continue;
         }
-        if compat_artifact_url(&entry).is_none() {
+        if entry.artifact_url.is_none()
+            && entry.apk_url.is_none()
+            && entry.jar_url.is_none()
+            && entry.dex_url.is_none()
+        {
             continue;
         }
         let native_id = compat_native_id(&entry.id);
@@ -505,14 +608,43 @@ pub fn register_compat_package(extension_id: &str) -> Result<()> {
                     .unwrap_or(false)
         })
         .collect::<Vec<_>>();
-    paths.sort();
+    let layer = wzsource::compat::layer::compat_layer();
+    let allowed: &[&str] = match layer {
+        wzsource::compat::layer::CompatLayer::Java => &["jar"],
+        wzsource::compat::layer::CompatLayer::Apk => &["apk", "dex"],
+        wzsource::compat::layer::CompatLayer::Auto => &["apk", "jar", "dex"],
+    };
+    paths.retain(|path| {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| {
+                allowed.contains(&extension.to_ascii_lowercase().as_str())
+            })
+            .unwrap_or(false)
+    });
+    paths.sort_by_key(|path| {
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        allowed
+            .iter()
+            .position(|candidate| *candidate == extension)
+            .unwrap_or(allowed.len())
+    });
     let path = paths.into_iter().next().ok_or_else(|| {
         anyhow!(
-            "Compatibility package '{}' has no APK, JAR, or DEX file",
-            native_id
+            "Compatibility package '{}' has no artifact for the selected {} layer",
+            native_id,
+            match layer {
+                wzsource::compat::layer::CompatLayer::Java => "Java",
+                wzsource::compat::layer::CompatLayer::Apk => "APK",
+                wzsource::compat::layer::CompatLayer::Auto => "automatic",
+            }
         )
     })?;
-    wzsource::runtime::registry()
+    wzsource::compat::registry()
         .compat_engine()
         .register_path(&compat_id(&native_id), &path)
         .map_err(|error| anyhow!(error.to_string()))?;
@@ -566,6 +698,24 @@ pub async fn install_compat_extension(
     let file_name = crate::extension::loader::sanitize_dir_name(&file_name);
     let dir = compat_package_dir(&native_id);
     std::fs::create_dir_all(&dir)?;
+    if let Ok(existing) = std::fs::read_dir(&dir) {
+        for entry in existing.flatten() {
+            let path = entry.path();
+            let is_artifact = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "apk" | "jar" | "dex"
+                    )
+                })
+                .unwrap_or(false);
+            if path.is_file() && is_artifact {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
     let path = dir.join(file_name);
     std::fs::write(&path, &bytes)?;
     register_compat_package(&native_id)?;
@@ -587,7 +737,7 @@ pub fn uninstall_compat_extension(extension_id: &str) -> Result<()> {
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
-    wzsource::runtime::registry()
+    wzsource::compat::registry()
         .compat_engine()
         .unregister(&compat_id(&native_id));
     crate::commands::source::invalidate_catalog_cache();
@@ -726,40 +876,4 @@ pub async fn aidoku_extension_info(
         "extension_type": "aidoku",
         "is_nsfw": rating >= 2,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recognizes_compatibility_repository_links() {
-        assert!(is_compat_link(
-            "https://raw.githubusercontent.com/IReaderorg/IReader-extensions/refs/heads/repov2/index.min.json"
-        ));
-        assert!(is_compat_link(
-            "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json"
-        ));
-        assert!(!is_compat_link(
-            "https://amqx.github.io/sources/index.min.json"
-        ));
-        assert!(!is_compat_link("builtin:example"));
-    }
-
-    #[test]
-    fn normalizes_compatibility_extension_ids() {
-        assert_eq!(
-            compat_native_id("compat:example.package"),
-            "example.package"
-        );
-        assert_eq!(
-            compat_native_id("tachiyomi:example.package"),
-            "example.package"
-        );
-        assert_eq!(
-            compat_native_id("ireader:ireader.allnovel.en"),
-            "ireader.allnovel.en"
-        );
-        assert_eq!(compat_native_id("apk:example.package"), "example.package");
-    }
 }

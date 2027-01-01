@@ -1,5 +1,4 @@
 import { invokeEvent } from '../events/useAppEvents';
-import { socketRequest } from '~/api/socket';
 import type { ChapterHistoryEntry, ReadingHistoryResponse } from '~/components/types/api';
 
 export type SaveReadingHistoryInput = {
@@ -14,7 +13,7 @@ export type SaveReadingHistoryInput = {
 };
 
 export function postReadingHistory(data: SaveReadingHistoryInput): Promise<void | null> {
-  return socketRequest<void>('reading_history', { method: 'post', ...data });
+  return invokeEvent<void>('reading_history', { method: 'post', ...data });
 }
 
 export function saveReadingHistoryEvent(data: SaveReadingHistoryInput): Promise<any> {
@@ -60,7 +59,7 @@ export function deleteChapterHistory(
 }
 
 export function deleteReadingHistory(extension_id: string, ext_id: string): Promise<void | null> {
-  return socketRequest<void>('reading_history', { method: 'delete', extension_id, ext_id });
+  return invokeEvent<void>('reading_history', { method: 'delete', extension_id, ext_id });
 }
 
 export function deleteAllReadingHistory(): Promise<void> {
@@ -68,10 +67,7 @@ export function deleteAllReadingHistory(): Promise<void> {
 }
 
 export function getReadingHistory(): Promise<any[]> {
-  return socketRequest<any[]>('reading_history', {
-    operation: 'get_reading_history',
-    payload: {},
-  }).then((result) => result ?? []);
+  return invokeEvent<any[]>('get_reading_history', {}).then((result) => result ?? []);
 }
 
 export function fetchStatistics(): Promise<any> {

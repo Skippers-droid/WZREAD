@@ -206,21 +206,24 @@ class ExtensionHost {
   }
 
   private async respond(id: string, body: Record<string, unknown>): Promise<void> {
-    const sent = await socket.send({
-      id,
-      type: 'extension.response',
-      payload: body,
-    });
-    if (!sent && isTauriRuntime()) {
+    if (isTauriRuntime()) {
+      // Native requests can be routed over IPC while the extension host uses
+      // a separate socket connection. Emit natively first so socket availability
+      // cannot delay the response; duplicate responses are ignored.
       try {
         await rawTauriInvoke('plugin:event|emit', {
           event: 'extension:response',
           payload: { id, ...body },
         });
       } catch {
-        // ignore
+        // Fall back to the socket response below.
       }
     }
+    await socket.send({
+      id,
+      type: 'extension.response',
+      payload: body,
+    });
   }
 
   private async performFetch(

@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use serde_json::Value;
-use wzsource::runtime::{EngineKind, SourceId, SourceRuntime};
+use wzsource::compat::{EngineKind, SourceId, SourceRuntime};
 
 use crate::models::ChapterImagesResult;
 
@@ -56,7 +56,7 @@ pub fn invalidate_provider_cache() {
 
 pub async fn browse(source: &str, kind: &str, page: i64, query: Option<&str>) -> Result<Value> {
     let src = source_id(source);
-    let registry = wzsource::runtime::registry();
+    let registry = wzsource::compat::registry();
     let result = match kind {
         "search" => registry.search(&src, query.unwrap_or_default()).await,
         "latest" => registry.latest(&src, page).await,
@@ -68,7 +68,7 @@ pub async fn browse(source: &str, kind: &str, page: i64, query: Option<&str>) ->
 
 pub async fn manga_info(extension_id: &str, book_id: &str) -> Result<Value> {
     let src = source_id(extension_id);
-    let result = wzsource::runtime::registry()
+    let result = wzsource::compat::registry()
         .manga_info(&src, book_id)
         .await
         .map_err(|error| anyhow!(error.to_string()))?;
@@ -83,7 +83,7 @@ pub async fn chapter_images(
     per_page: i64,
 ) -> Result<ChapterImagesResult> {
     let src = source_id(extension_id);
-    wzsource::runtime::registry()
+    wzsource::compat::registry()
         .chapter_images(&src, book_id, chapter, page, per_page)
         .await
         .map_err(|error| anyhow!(error.to_string()))

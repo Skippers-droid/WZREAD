@@ -1,9 +1,9 @@
-use crate::models::NovelChapterResult;
-use crate::runtime::{
-    unsupported, BookInfo, Capabilities, ChapterImagesResult, EngineKind, PageResult,
-    SourceFuture, SourceId, SourceResult, SourceRuntime,
+use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
+use crate::compat::{
+    unsupported, BookInfo, Capabilities, EngineKind, PageResult, SourceFuture, SourceId,
+    SourceResult, SourceRuntime,
 };
-use crate::runtime::{SourceError, EpisodeStreamsResult};
+use crate::compat::SourceError;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,8 +11,6 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const SCRIPT_TTL: Duration = Duration::from_secs(600);
-pub const LNREADER_DEFAULT_REPO_URL: &str =
-    "https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json";
 
 struct ScriptEntry {
     at: Instant,
@@ -77,7 +75,7 @@ impl LnReaderRuntime {
             .map_err(|e| SourceError::Other(format!("Invalid LNReader entry: {}", e)))
     }
 
-    fn script_for(&self, native_id: &str) -> SourceResult<String> {
+    async fn script_for(&self, native_id: &str) -> SourceResult<String> {
         if let Ok(guard) = self.scripts.lock() {
             if let Some(entry) = guard.get(native_id) {
                 if entry.at.elapsed() < SCRIPT_TTL {
@@ -86,22 +84,10 @@ impl LnReaderRuntime {
             }
         }
         let meta = self.metadata(native_id)?;
-        let fetched = crate::net::fetch_blocking(
-            &format!("lnreader:{}", native_id),
-            reqwest::Method::GET,
-            &meta.url,
-            &[],
-            None,
-            None,
-        )
-        .map_err(|e| SourceError::Other(format!("Failed to load LNReader plugin: {}", e)))?;
-        if fetched.status >= 400 {
-            return Err(SourceError::Other(format!(
-                "Failed to load LNReader plugin: HTTP {}",
-                fetched.status
-            )));
-        }
-        let plugin_source = String::from_utf8_lossy(&fetched.body).to_string();
+        let body = crate::net::fetch_simple(&meta.url, crate::net::MAX_RESPONSE_BYTES)
+            .await
+            .map_err(|e| SourceError::Other(format!("Failed to load LNReader plugin: {}", e)))?;
+        let plugin_source = String::from_utf8_lossy(&body).to_string();
         let wrapper = build_wrapper(&plugin_source, &meta);
         if let Ok(mut guard) = self.scripts.lock() {
             guard.insert(
@@ -158,7 +144,7 @@ impl LnReaderRuntime {
         params: Vec<Value>,
     ) -> SourceResult<Value> {
         let native = src.native_id();
-        let script = self.script_for(&native)?;
+        let script = self.script_for(&native).await?;
         let bridge = crate::bridge::get_js_bridge()
             .ok_or_else(|| SourceError::Other("Extension bridge not initialized".into()))?;
         let extension_id = format!("lnreader:{}", native);

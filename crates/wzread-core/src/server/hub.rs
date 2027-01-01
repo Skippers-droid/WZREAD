@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tokio::sync::mpsc::Sender;
 
-use wzread_core::db::DbPool;
+use crate::db::DbPool;
 
 pub const CLOSE_SENTINEL: &str = "__wzread_close__";
 

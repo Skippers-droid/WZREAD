@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { invokeEvent } from '../events/useAppEvents';
-import { socket, socketRequest } from '~/api/socket';
+import { socket } from '~/api/socket';
 import type { SectionSettingsResponse, UserSettings } from '~/components/types/api';
 
 async function wsRequest<T>(type: string, payload: any): Promise<T | null> {
@@ -20,19 +20,10 @@ export function fetchSettings(): Promise<UserSettings> {
 }
 
 let inflightAllSettings: Promise<UserSettings> | null = null;
-let cachedAllSettings: { data: UserSettings; expires: number } | null = null;
-const ALL_SETTINGS_TTL_MS = 2000;
 
 export function fetchAllSettings(): Promise<UserSettings> {
-  if (cachedAllSettings && cachedAllSettings.expires > Date.now()) {
-    return Promise.resolve(cachedAllSettings.data);
-  }
   if (!inflightAllSettings) {
     inflightAllSettings = fetchSettings()
-      .then((data) => {
-        cachedAllSettings = { data, expires: Date.now() + ALL_SETTINGS_TTL_MS };
-        return data;
-      })
       .finally(() => {
         inflightAllSettings = null;
       });
@@ -40,9 +31,9 @@ export function fetchAllSettings(): Promise<UserSettings> {
   return inflightAllSettings;
 }
 
-export function invalidateAllSettingsCache(): void {
-  cachedAllSettings = null;
-}
+// React Query owns the settings cache. Keep this function for callers that
+// invalidate settings after a mutation without maintaining a second cache.
+export function invalidateAllSettingsCache(): void {}
 
 export function useAllSettings() {
   return useQuery({
@@ -73,7 +64,11 @@ export function saveUserAgent(user_agent: string): Promise<void> {
 }
 
 export function fetchSetting(key: string): Promise<any> {
-  return socketRequest<any>('settings.get', { key }).then((result) => result ?? null);
+  return wsRequest<any>('settings.get', { key }).then((result) =>
+    result !== null && result !== undefined
+      ? result
+      : invokeEvent<any>('get_setting', { key }),
+  );
 }
 
 export function fetchSettingsBatch(keys: string[]): Promise<any[]> {

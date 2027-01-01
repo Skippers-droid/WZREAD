@@ -1,11 +1,11 @@
 use crate::compat::app;
-use crate::compat::java::JavaVm;
 use crate::compat::package::Package;
 use crate::compat::value::Value;
+use crate::compat::engine::execute_package;
 use crate::compat::vm::VmLimits;
-use crate::compat::{DexEngine, Host};
+use crate::compat::Host;
 use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
-use crate::runtime::{
+use crate::compat::{
     BookInfo, Capabilities, EngineKind, PageResult, SourceError, SourceFuture, SourceId,
     SourceResult, SourceRuntime,
 };
@@ -120,16 +120,17 @@ impl CompatRuntime {
     ) -> SourceResult<Value> {
         let package = self.package_for(src)?;
         self.touch(&normalize_id(&src.0));
-        if let Some(dex) = package.primary_dex() {
-            return DexEngine::new(dex, host)
-                .with_limits(self.limits)
-                .execute(class_name, name, descriptor, receiver, args)
-                .map_err(SourceError::from);
-        }
-        let classes = package.parsed_java_classes().map_err(SourceError::from)?;
-        JavaVm::with_limits(classes, host, self.limits)
-            .execute_named(class_name, name, descriptor, receiver, args)
-            .map_err(SourceError::from)
+        execute_package(
+            &package,
+            host,
+            self.limits,
+            class_name,
+            name,
+            descriptor,
+            receiver,
+            args,
+        )
+        .map_err(SourceError::from)
     }
 
     fn package_for(&self, src: &SourceId) -> SourceResult<Arc<Package>> {
@@ -197,8 +198,19 @@ impl CompatRuntime {
         self.touch(&normalize_id(&src.0));
         let host = crate::compat::wzread_host(src.native_id());
         let create_entries = entries(&package, &["createSources"])?;
+        if create_entries.is_empty()
+            && (has_suspend_entry(&package, &["createSources"])
+                || has_suspend_entry(&package, operation_names(operation)))
+        {
+            return Err(SourceError::Unsupported(
+                "Kotlin coroutine compatibility sources are not supported".into(),
+            ));
+        }
         let mut last_error = None;
-        for create in create_entries {
+        for create in create_entries
+            .into_iter()
+            .filter(|entry| entry.parameter_types.is_empty())
+        {
             let receiver = if create.is_static {
                 None
             } else {
@@ -214,6 +226,11 @@ impl CompatRuntime {
             let source = select_source(&sources, &src.native_id());
             let names = operation_names(operation);
             let candidates = entries(&package, &names)?;
+            if candidates.is_empty() && has_suspend_entry(&package, &names) {
+                return Err(SourceError::Unsupported(
+                    "Kotlin coroutine source operations are not supported".into(),
+                ));
+            }
             for candidate in candidates {
                 let Some(args) = arguments_for(&candidate, operation, &input) else {
                     continue;
@@ -247,28 +264,17 @@ impl CompatRuntime {
         args: Vec<Value>,
         host: &dyn Host,
     ) -> SourceResult<Value> {
-        if let Some(dex) = package.primary_dex() {
-            return DexEngine::new(dex, host)
-                .with_limits(self.limits)
-                .execute(
-                    &entry.class_name,
-                    &entry.name,
-                    Some(&entry.descriptor),
-                    receiver,
-                    args,
-                )
-                .map_err(SourceError::from);
-        }
-        let classes = package.parsed_java_classes().map_err(SourceError::from)?;
-        JavaVm::with_limits(classes, host, self.limits)
-            .execute_named(
-                &entry.class_name,
-                &entry.name,
-                Some(&entry.descriptor),
-                receiver,
-                args,
-            )
-            .map_err(SourceError::from)
+        execute_package(
+            package,
+            host,
+            self.limits,
+            &entry.class_name,
+            &entry.name,
+            Some(&entry.descriptor),
+            receiver,
+            args,
+        )
+        .map_err(SourceError::from)
     }
 }
 
@@ -470,31 +476,77 @@ fn normalize_id(raw: &str) -> String {
     value.to_string()
 }
 
+fn has_suspend_entry(package: &Package, names: &[&str]) -> bool {
+    let use_java = match crate::compat::layer::compat_layer() {
+        crate::compat::layer::CompatLayer::Java => true,
+        crate::compat::layer::CompatLayer::Apk => false,
+        crate::compat::layer::CompatLayer::Auto => package.dex_files.is_empty(),
+    };
+    if !use_java && !package.dex_files.is_empty() {
+        return package.dex_files.iter().any(|dex| {
+            dex.methods().iter().any(|method| {
+                names.iter().any(|name| method.name == *name)
+                    && method
+                        .parameter_types
+                        .iter()
+                        .any(|parameter| parameter.contains("Continuation"))
+            })
+        });
+    }
+    package
+        .parsed_java_classes()
+        .map(|classes| {
+            classes.iter().any(|class| {
+                class.methods.iter().any(|method| {
+                    names.iter().any(|name| method.name == *name)
+                        && parse_parameters(&method.descriptor)
+                            .iter()
+                            .any(|parameter| parameter.contains("Continuation"))
+                })
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn entries(package: &Package, names: &[&str]) -> SourceResult<Vec<EntryPoint>> {
     let mut result = Vec::new();
-    if let Some(dex) = package.primary_dex() {
-        for (index, method) in dex.methods().iter().enumerate() {
-            if !names.iter().any(|name| method.name == *name)
-                || method
-                    .parameter_types
-                    .iter()
-                    .any(|parameter| parameter.contains("Continuation"))
-            {
-                continue;
+    let use_java = match crate::compat::layer::compat_layer() {
+        crate::compat::layer::CompatLayer::Java => true,
+        crate::compat::layer::CompatLayer::Apk => false,
+        crate::compat::layer::CompatLayer::Auto => package.dex_files.is_empty(),
+    };
+    if !use_java && !package.dex_files.is_empty() {
+        for dex in &package.dex_files {
+            for (index, method) in dex.methods().iter().enumerate() {
+                if !names.iter().any(|name| method.name == *name)
+                    || method
+                        .parameter_types
+                        .iter()
+                        .any(|parameter| parameter.contains("Continuation"))
+                {
+                    continue;
+                }
+                let encoded = dex.encoded_method(index as u32);
+                if encoded
+                    .and_then(|method| method.code.as_ref())
+                    .is_none()
+                {
+                    continue;
+                }
+                result.push(EntryPoint {
+                    class_name: method.class_name.clone(),
+                    name: method.name.clone(),
+                    descriptor: method.descriptor.clone(),
+                    parameter_types: method.parameter_types.clone(),
+                    is_static: encoded.map(|method| method.is_static()).unwrap_or(false),
+                });
             }
-            let encoded = dex.encoded_method(index as u32);
-            result.push(EntryPoint {
-                class_name: method.class_name.clone(),
-                name: method.name.clone(),
-                descriptor: method.descriptor.clone(),
-                parameter_types: method.parameter_types.clone(),
-                is_static: encoded.map(|method| method.is_static()).unwrap_or(false),
-            });
         }
     } else {
         for class in package.parsed_java_classes().map_err(SourceError::from)? {
             for method in &class.methods {
-                if !names.iter().any(|name| method.name == *name)
+                if method.code.is_none()
+                    || !names.iter().any(|name| method.name == *name)
                     || parse_parameters(&method.descriptor)
                         .iter()
                         .any(|parameter| parameter.contains("Continuation"))
@@ -561,6 +613,7 @@ fn operation_names(operation: Operation) -> &'static [&'static str] {
         Operation::Search | Operation::Filtered => &[
             "search",
             "searchManga",
+            "getSearchManga",
             "searchAnime",
             "searchNovels",
             "searchBooks",
@@ -571,10 +624,17 @@ fn operation_names(operation: Operation) -> &'static [&'static str] {
             "getPopularAnime",
             "popular",
         ],
-        Operation::Latest => &["getLatest", "getLatestManga", "getLatestAnime", "latest"],
+        Operation::Latest => &[
+            "getLatest",
+            "getLatestManga",
+            "getLatestUpdates",
+            "getLatestAnime",
+            "latest",
+        ],
         Operation::MangaInfo => &[
             "getMangaDetails",
             "getManga",
+            "getMangaUpdate",
             "getAnimeDetails",
             "getBookDetails",
             "getNovelDetails",

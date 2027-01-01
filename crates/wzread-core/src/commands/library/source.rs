@@ -53,17 +53,14 @@ pub(crate) async fn save_source_with(
 ) -> Result<Value, String> {
     info!("Saving source: {} ({:?})", source_name, source_link);
 
-    let mut final_source_link = source_link.ok_or_else(|| "No source link provided".to_string())?;
-    let lower_link = final_source_link.trim().to_ascii_lowercase();
-    if lower_link.contains("lnreader-plugins")
-        && !crate::commands::extensions::repositories::is_lnreader_link(&final_source_link)
-    {
-        let normalized = if lower_link.ends_with(".json") {
-            final_source_link.trim().to_string()
-        } else {
-            wzsource::runtime::lnreader::LNREADER_DEFAULT_REPO_URL.to_string()
-        };
-        final_source_link = format!("lnreader:{}", normalized);
+    let source_link = source_link.ok_or_else(|| "No source link provided".to_string())?;
+    let mut final_source_link =
+        crate::commands::extensions::repositories::detect_source_link(&source_link).await;
+    if crate::commands::extensions::repositories::is_lnreader_link(&final_source_link) {
+        let manifest = crate::commands::extensions::repositories::lnreader_manifest_url(&final_source_link);
+        if !manifest.to_ascii_lowercase().ends_with(".json") {
+            return Err("LNReader manifest URL required: add the JSON plugin list URL, not a repository page".to_string());
+        }
     }
     if final_source_link.ends_with("index.pb") {
         final_source_link = final_source_link.replace("index.pb", "index.min.json");
@@ -117,9 +114,16 @@ pub(crate) async fn save_source_with(
                     .get("extensions")
                     .and_then(|value| value.as_array())
                 {
+                    let source_extensions: Vec<Value> = extensions
+                        .iter()
+                        .filter(|extension| {
+                            extension.get("source_id").and_then(Value::as_i64) == Some(source.id)
+                        })
+                        .cloned()
+                        .collect();
                     let extensions_list = serde_json::from_value::<
                         Vec<crate::models::ExtensionListItem>,
-                    >(Value::Array(extensions.clone()))
+                    >(Value::Array(source_extensions))
                     .map_err(|error| error.to_string())?;
                     let mut conn = DbConn::get(pool).map_err(|error| error.to_string())?;
                     SourceService::save_loaded_extensions(&mut conn, source.id, &extensions_list)
@@ -355,6 +359,143 @@ fn rebuild_kind_arrays(out: &mut serde_json::Map<String, Value>) {
     );
 }
 
+fn extension_state_key(id: &str) -> String {
+    let lower = id.trim().to_ascii_lowercase();
+    for prefix in [
+        "lnreader:",
+        "aidoku:",
+        "paperback:",
+        "compat:",
+        "tachiyomi:",
+        "mihon:",
+        "ireader:",
+        "aniyomi:",
+        "apk:",
+    ] {
+        if lower.starts_with(prefix) {
+            return lower[prefix.len()..].to_string();
+        }
+    }
+    lower
+}
+
+fn is_filesystem_extension(entry: &Value) -> bool {
+    let extension_type = entry
+        .get("extension_type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(extension_type.as_str(), "lnreader" | "aidoku" | "paperback" | "compat")
+        || ["lnreader:", "aidoku:", "paperback:", "compat:"]
+            .iter()
+            .any(|prefix| {
+                entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(|id| id.to_ascii_lowercase().starts_with(prefix))
+                    .unwrap_or(false)
+            })
+}
+
+fn retain_active_source_extensions(result: &mut Value, pool: &DbPool) {
+    let Ok(conn) = DbConn::get(pool) else {
+        return;
+    };
+    let Ok(sources) = SourceService::get_all_sources(&conn) else {
+        return;
+    };
+    let active_source_ids: std::collections::HashSet<i64> = sources
+        .iter()
+        .filter(|source| source.is_active)
+        .map(|source| source.id)
+        .collect();
+    if let Some(entries) = result.get_mut("extensions").and_then(Value::as_array_mut) {
+        entries.retain(|entry| {
+            entry
+                .get("source_id")
+                .and_then(Value::as_i64)
+                .map(|source_id| active_source_ids.contains(&source_id))
+                .unwrap_or(true)
+        });
+    }
+    if let Some(object) = result.as_object_mut() {
+        rebuild_kind_arrays(object);
+    }
+}
+
+fn synchronize_extension_state(result: &mut Value, pool: &DbPool) {
+    let Ok(mut conn) = DbConn::get(pool) else {
+        return;
+    };
+    let Ok(sources) = SourceService::get_all_sources(&conn) else {
+        return;
+    };
+    let mut states = std::collections::HashMap::new();
+    for source in &sources {
+        if let Ok(extensions) = SourceService::get_loaded_extensions(&conn, source.id) {
+            for extension in extensions {
+                if let Some(id) = extension.extension_id {
+                    states.insert(
+                        (source.id, extension_state_key(&id)),
+                        (extension.is_active, extension.download_status),
+                    );
+                }
+            }
+        }
+    }
+
+    let mut missing = Vec::new();
+    if let Some(entries) = result.get_mut("extensions").and_then(Value::as_array_mut) {
+        for entry in entries {
+            let Some(source_id) = entry.get("source_id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let key = (source_id, extension_state_key(id));
+            let filesystem = is_filesystem_extension(entry);
+            let installed = entry
+                .get("download_status")
+                .and_then(Value::as_str)
+                == Some("completed");
+            if let Some((active, status)) = states.get(&key).cloned() {
+                let completed = installed || status == "completed";
+                entry["is_active"] = Value::Bool(active);
+                entry["is_loaded"] = Value::Bool(completed);
+                entry["download_status"] = Value::String(if completed {
+                    "completed".to_string()
+                } else {
+                    status
+                });
+            } else if filesystem && installed {
+                // Migrate older filesystem-only LNReader/Aidoku installations into
+                // the same registry used by settings, search, and activation.
+                if let Ok(mut item) =
+                    serde_json::from_value::<crate::models::ExtensionListItem>(entry.clone())
+                {
+                    item.source_id = Some(source_id);
+                    item.is_loaded = true;
+                    item.download_status = "completed".to_string();
+                    states.insert(key, (item.is_active, item.download_status.clone()));
+                    missing.push((source_id, item));
+                }
+            } else if filesystem {
+                entry["is_active"] = Value::Bool(false);
+            }
+        }
+    }
+    for (source_id, item) in missing {
+        let item_id = item.id.clone();
+        if let Err(error) = SourceService::save_loaded_extensions(&mut conn, source_id, &[item]) {
+            warn!("Failed to synchronize extension {}: {}", item_id, error);
+        }
+    }
+    if let Some(object) = result.as_object_mut() {
+        rebuild_kind_arrays(object);
+    }
+}
+
 fn paginate(result: Value, page: i64, limit: i64) -> Value {
     let Some(obj) = result.as_object() else {
         return result;
@@ -406,6 +547,11 @@ fn cached_catalog(account_id: i64) -> Option<Value> {
         .map(|(_, value)| value.clone())
 }
 
+fn cached_catalog_any(account_id: i64) -> Option<Value> {
+    let guard = catalog_cache().lock().ok()?;
+    guard.get(&account_id).map(|(_, value)| value.clone())
+}
+
 async fn store_catalog_entries(
     sources: &[crate::models::SourceWithExtensions],
     allow_adult: bool,
@@ -429,7 +575,10 @@ pub(crate) async fn get_source_extensions_with(
     pool: &DbPool,
     bus: &Arc<ExtensionBus>,
 ) -> Result<Value, String> {
-    if let Some(cached) = cached_catalog(pool.account_id()) {
+    let previous_catalog = cached_catalog_any(pool.account_id());
+    if let Some(mut cached) = cached_catalog(pool.account_id()) {
+        retain_active_source_extensions(&mut cached, pool);
+        synchronize_extension_state(&mut cached, pool);
         return Ok(cached);
     }
 
@@ -482,7 +631,7 @@ pub(crate) async fn get_source_extensions_with(
             Some(source) => {
                 let handler =
                     ExtensionHandler::new(source.source_link.clone(), pool.clone(), bus.clone());
-                handler.get_source_extensions().await
+                handler.get_active_source_extensions().await
             }
             None => Ok(json!({
                 "success": true,
@@ -502,6 +651,7 @@ pub(crate) async fn get_source_extensions_with(
         })
         .unwrap_or(false)
     };
+    let has_external_sources = !lnreader_sources.is_empty() || !aidoku_sources.is_empty();
     let store_fut = store_catalog_entries(&store_sources, allow_adult);
     let external_fut = async {
         let mut entries: Vec<Value> = Vec::new();
@@ -512,7 +662,7 @@ pub(crate) async fn get_source_extensions_with(
                     source.id,
                     &source.source_link,
                 )
-                .await,
+                .await?,
             );
         }
         for source in &aidoku_sources {
@@ -523,19 +673,30 @@ pub(crate) async fn get_source_extensions_with(
                     &source.source_link,
                     allow_adult,
                 )
-                .await,
+                .await?,
             );
         }
-        entries
+        Ok::<Vec<Value>, String>(entries)
     };
 
-    let (cjs_result, (store_entries, complete), external_entries) =
+    let (cjs_result, (store_entries, complete), external_result) =
         tokio::join!(manifest_fut, store_fut, external_fut);
     let mut result = cjs_result.map_err(|e| {
         error!("Failed to get source extensions: {}", e);
         e.to_string()
     })?;
-    let mut external_entries = external_entries;
+    let mut external_entries = match external_result {
+        Ok(entries) => entries,
+        Err(error) => {
+            if let Some(mut cached) = previous_catalog {
+                retain_active_source_extensions(&mut cached, pool);
+                synchronize_extension_state(&mut cached, pool);
+                return Ok(cached);
+            }
+            return Err(error);
+        }
+    };
+    let external_has_entries = !external_entries.is_empty();
 
     if let Some(arr) = result.get_mut("extensions").and_then(|v| v.as_array_mut()) {
         for entry in store_entries {
@@ -563,7 +724,10 @@ pub(crate) async fn get_source_extensions_with(
         rebuild_kind_arrays(obj);
     }
 
-    if complete {
+    synchronize_extension_state(&mut result, pool);
+    retain_active_source_extensions(&mut result, pool);
+
+    if complete && (!has_external_sources || external_has_entries) {
         if let Ok(mut guard) = catalog_cache().lock() {
             guard.insert(
                 pool.account_id(),
@@ -596,6 +760,7 @@ pub async fn set_active_extension(
         "Extension {} active status set to: {}",
         extension_id, is_active
     );
+    crate::extension::ExtensionHandler::invalidate_runtime().await;
     Ok(())
 }
 

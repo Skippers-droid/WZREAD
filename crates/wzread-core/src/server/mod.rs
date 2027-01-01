@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use once_cell::sync::Lazy;
 
-use wzread_core::extension::bus::ExtensionBus;
+use crate::extension::bus::ExtensionBus;
 
-use crate::config::ServerConfig;
+use crate::server::config::ServerConfig;
 
 pub mod assets;
 pub mod auth;
@@ -38,7 +38,7 @@ pub fn hub() -> &'static hub::Hub {
     &HUB
 }
 
-pub use wzread_core::context::CURRENT_ACCOUNT;
+pub use crate::context::CURRENT_ACCOUNT;
 
 tokio::task_local! {
     pub static CURRENT_CONN: Option<u64>;
@@ -49,7 +49,7 @@ pub fn current_conn() -> Option<u64> {
 }
 
 pub fn current_account() -> Option<i64> {
-    wzread_core::context::current_account()
+    crate::context::current_account()
 }
 
 pub fn info() -> Option<(String, String)> {
@@ -67,23 +67,23 @@ pub fn push_app_event(payload: serde_json::Value) {
 }
 
 pub fn install_core_hooks() {
-    let _ = wzread_core::context::set_server_info_provider(Box::new(info));
-    let _ = wzread_core::context::set_asset_resolver(Box::new(assets::resolve));
-    let _ = wzread_core::context::set_app_event_forwarder(Box::new(push_app_event));
-    wzread_core::context::set_sensitive_key_provider(Box::new(|account_id| {
-        wzread_core::accounts::sessions::sensitive_key_copy(account_id)
+    let _ = crate::context::set_server_info_provider(Box::new(info));
+    let _ = crate::context::set_asset_resolver(Box::new(assets::resolve));
+    let _ = crate::context::set_app_event_forwarder(Box::new(push_app_event));
+    crate::context::set_sensitive_key_provider(Box::new(|account_id| {
+        crate::accounts::sessions::sensitive_key_copy(account_id)
             .map(zeroize::Zeroizing::new)
     }));
-    wzread_core::context::set_session_revoked_hook(Box::new(|token| {
+    crate::context::set_session_revoked_hook(Box::new(|token| {
         hub().revoke_session(token);
     }));
-    wzread_core::context::set_account_unused_hook(Box::new(|account_id| {
-        wzread_core::commands::sync::stop_host_for_account(account_id);
+    crate::context::set_account_unused_hook(Box::new(|account_id| {
+        crate::commands::sync::stop_host_for_account(account_id);
     }));
 }
 
 fn register_extension_transport() {
-    wzread_core::context::set_extension_transport(Arc::new(|frame: &str| {
+    crate::context::set_extension_transport(Arc::new(|frame: &str| {
         let target = current_conn()
             .or_else(|| hub().host_conn())
             .or_else(|| hub().single_conn());
@@ -140,20 +140,20 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
             .map_err(|e| format!("Cannot create data directory {}: {}", data.display(), e))?;
         wzsource::paths::set_app_data_dir(data);
     }
-    if let Err(e) = wzread_core::accounts::init() {
+    if let Err(e) = crate::accounts::init() {
         return Err(format!("Failed to initialize system database: {:#}", e));
     }
     let allowed_hosts = config.allowed_host_list();
     auth::set_allowed_hosts(allowed_hosts);
 
-    let extensions_dir = wzread_core::paths::extensions_dir()
+    let extensions_dir = crate::paths::extensions_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("./extensions"));
     let bus = Arc::new(ExtensionBus::new(extensions_dir, 300));
     if CONTEXT.set(ServerCtx { bus: bus.clone() }).is_err() {
         return Err("Server context already initialized".to_string());
     }
     wzsource::bus::set_global_bus(bus.clone());
-    wzread_core::extension::init_runtime_bridges();
+    crate::extension::init_runtime_bridges();
     wzsource::bridge::set_js_bridge(Arc::new(wzsource::embedded::EmbeddedBridge::new()));
     wzsource::events::set_event_sink(Box::new(ServerEventSink));
 
@@ -172,18 +172,18 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
     }
 
     let port = config.bind.port();
-    let _ = wzread_core::accounts::system::set_host_setting(
+    let _ = crate::accounts::system::set_host_setting(
         "web_access_enabled",
         &serde_json::json!(true),
     );
-    let _ = wzread_core::accounts::system::set_host_setting(
+    let _ = crate::accounts::system::set_host_setting(
         "web_port",
         &serde_json::json!(port),
     );
 
     register_extension_transport();
     install_core_hooks();
-    wzread_core::commands::settings::apply_extension_site_policy();
+    crate::commands::settings::apply_extension_site_policy();
 
     let (bound_port, handle) =
         web::serve_on(&config.bind.ip().to_string(), port, token.clone())?;
@@ -323,8 +323,8 @@ async fn library_watcher() {
     let mut signatures: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        for ctx in wzread_core::accounts::sessions::active_contexts() {
-            let Ok(root) = wzread_core::db::pool::account_dir(ctx.account_id) else {
+        for ctx in crate::accounts::sessions::active_contexts() {
+            let Ok(root) = crate::db::pool::account_dir(ctx.account_id) else {
                 continue;
             };
             let library_root = root.join("library");
@@ -336,18 +336,18 @@ async fn library_watcher() {
             let account_id = ctx.account_id;
             let pool = ctx.pool.clone();
             let root = root.clone();
-            wzread_core::context::CURRENT_ACCOUNT
+            crate::context::CURRENT_ACCOUNT
                 .scope(account_id, async move {
-                    let scanned = match wzread_core::db::DbConn::get(&pool) {
+                    let scanned = match crate::db::DbConn::get(&pool) {
                         Ok(conn) => {
-                            wzread_core::commands::library_scan::scan_library_at(&root, &conn)
+                            crate::commands::library_scan::scan_library_at(&root, &conn)
                         }
                         Err(_) => 0,
                     };
                     if scanned == 0 {
                         return;
                     }
-                    match wzread_core::commands::events::comics_event::library_payload(&pool) {
+                    match crate::commands::events::comics_event::library_payload(&pool) {
                         Ok(payload) => {
                             push_app_event(serde_json::json!({
                                 "jsonrpc": "2.0",

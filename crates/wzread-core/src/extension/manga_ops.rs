@@ -1,7 +1,7 @@
 use crate::extension::handler::ExtensionHandler;
 use crate::models::*;
 use crate::extension::validate_manga_info_request;
-use wzsource::runtime::SourceRuntime;
+use wzsource::compat::SourceRuntime;
 use anyhow::Result;
 use serde_json::{json, Value};
 
@@ -77,8 +77,8 @@ impl ExtensionHandler {
         if chapter_norm.is_empty() {
             return Err(anyhow::anyhow!("Invalid request: chapter is empty"));
         }
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        wzsource::runtime::registry()
+        let src = wzsource::compat::SourceId::new(extension_id);
+        wzsource::compat::registry()
             .chapter_images(&src, book_id, chapter_norm, page, per_page)
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))
@@ -118,8 +118,8 @@ impl ExtensionHandler {
         if chapter_norm.is_empty() {
             return Err(anyhow::anyhow!("Invalid request: chapter is empty"));
         }
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        wzsource::runtime::registry()
+        let src = wzsource::compat::SourceId::new(extension_id);
+        wzsource::compat::registry()
             .novel_chapter(&src, book_id, chapter_norm)
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))
@@ -147,8 +147,8 @@ impl ExtensionHandler {
         if chapter_norm.is_empty() {
             return Err(anyhow::anyhow!("Invalid request: chapter is empty"));
         }
-        let src = wzsource::runtime::SourceId::new(extension_id);
-        wzsource::runtime::registry()
+        let src = wzsource::compat::SourceId::new(extension_id);
+        wzsource::compat::registry()
             .episode_streams(&src, book_id, chapter_norm)
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))

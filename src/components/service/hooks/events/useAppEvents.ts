@@ -1,14 +1,28 @@
 import { useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { socket } from '~/api/socket';
+import { isSocketTransportError, socket } from '~/api/socket';
+import { getStoredAccount } from '~/api/account';
+import { isAndroidPlatform, rawTauriInvoke } from '~/api/runtime';
 
 export type AppEventType = 'save_comic' | 'created_tags' | 'reading_history' | 'extension_search_result' | 'extension_search_done' | 'comic_updated' | 'library.updated';
 
+function nativeEvent<T>(operation: string, payload: unknown = null, operations?: unknown[]): Promise<T> {
+  return rawTauriInvoke<T>('events', {
+    session: getStoredAccount()?.session ?? null,
+    operation,
+    payload: payload ?? {},
+    operations,
+  });
+}
+
 export async function invokeEvent<T>(operation: string, payload: unknown = null, timeoutMs?: number): Promise<T> {
+  if (isAndroidPlatform()) {
+    return nativeEvent<T>(operation, payload);
+  }
   try {
     return (await socket.request<T>('events', { operation, payload: payload ?? {} }, timeoutMs)) as T;
-  } catch {
-    return invoke<T>('events', { operation, payload: payload ?? {} });
+  } catch (error) {
+    if (isSocketTransportError(error)) return nativeEvent<T>(operation, payload);
+    throw error;
   }
 }
 
@@ -28,10 +42,14 @@ export async function invokeEventBatch<T extends unknown[] = any[]>(
   timeoutMs?: number,
 ): Promise<T> {
   const operations = ops.map((op) => ({ operation: op.operation, payload: op.payload ?? {} }));
+  if (isAndroidPlatform()) {
+    return nativeEvent<T>('', null, operations);
+  }
   try {
     return (await socket.request<T>('events', { operations }, timeoutMs)) as T;
-  } catch {
-    return invoke<T>('events', { operations });
+  } catch (error) {
+    if (isSocketTransportError(error)) return nativeEvent<T>('', null, operations);
+    throw error;
   }
 }
 

@@ -1,5 +1,4 @@
 import { invokeEvent, invokeEventBatch } from '../events/useAppEvents';
-import { socketRequest } from '~/api/socket';
 import { fetchAllSettings } from '../settings/useSettings';
 import type { Comic, SaveComicInput } from '~/components/types/api';
 
@@ -83,12 +82,23 @@ export async function fetchComicDetails(
   extension_id: string,
   id: string,
   includeManga = true,
+  chapter?: { page?: number; perPage?: number; sort?: 'asc' | 'desc' },
 ): Promise<{ comic: Comic | null; manga: any }> {
-  const result: any = await invokeEvent<any>('get_comic_details', {
+  const payload: Record<string, unknown> = {
     extension_id,
     id,
     include_manga: includeManga,
-  });
+  };
+  if (chapter?.perPage) {
+    payload.chapter_page = chapter.page ?? 1;
+    payload.chapter_per_page = chapter.perPage;
+    payload.chapter_sort = chapter.sort ?? 'desc';
+  }
+  const result: any = await invokeEvent<any>(
+    'get_comic_details',
+    payload,
+    120_000,
+  );
   return {
     comic: result?.comic ?? null,
     manga: result?.manga ?? null,
@@ -112,7 +122,7 @@ export function deleteComic(comic_id: number): Promise<void> {
 }
 
 export function fetchLatestUpdates(): Promise<any[]> {
-  return socketRequest<any[]>('updates.latest').then((result) => result ?? []);
+  return invokeEvent<any[]>('updates.latest', null).then((result) => result ?? []);
 }
 
 export interface DetailsBundle {

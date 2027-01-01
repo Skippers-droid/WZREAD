@@ -22,10 +22,12 @@ import ExtensionIcon from '@mui/icons-material/Extension';
 import UpdateIcon from '@mui/icons-material/Update';
 import HistoryIcon from '@mui/icons-material/History';
 import { invoke } from '@tauri-apps/api/core';
-import { SearchModal, ExtensionsTab, SourcesTab } from '~/components';
+import { SearchModal } from '~/components';
 import { fetchSetting, setSetting } from '~/components/service/hooks/settings/useSettings';
-import { Updates } from './updates';
 const History = lazy(() => import('./history').then(m => ({ default: m.History })));
+const SourcesTab = lazy(() => import('~/components/ui/layout/tab/sourceTab').then(m => ({ default: m.SourcesTab })));
+const ExtensionsTab = lazy(() => import('~/components/ui/layout/tab/extensionTab').then(m => ({ default: m.ExtensionsTab })));
+const Updates = lazy(() => import('./updates').then(m => ({ default: m.Updates })));
 
 export function Browse() {
   const theme = useTheme();
@@ -175,15 +177,17 @@ export function Browse() {
                 bgcolor: 'transparent',
               }}
             >
-              {tabValue === 0 ? (
-                <SourcesTab />
-              ) : tabValue === 1 ? (
-                <ExtensionsTab />
-              ) : tabValue === 2 ? (
-                <Updates />
-              ) : (
-<Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 200 }}><CircularProgress sx={{ color: theme.palette.primary.main }} /></Box>}><History /></Suspense>
-              )}
+              <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 200 }}><CircularProgress sx={{ color: theme.palette.primary.main }} /></Box>}>
+                {tabValue === 0 ? (
+                  <SourcesTab />
+                ) : tabValue === 1 ? (
+                  <ExtensionsTab />
+                ) : tabValue === 2 ? (
+                  <Updates />
+                ) : (
+                  <History />
+                )}
+              </Suspense>
             </Box>
           </Paper>
         </Container>

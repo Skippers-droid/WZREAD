@@ -8,7 +8,7 @@ import {
   uninstallExtension,
   useExtensionDownload,
 } from "~/components";
-import { fetchAllSettings } from "~/components/service/hooks/settings/useSettings";
+import { fetchAllSettings, invalidateAllSettingsCache } from "~/components/service/hooks/settings/useSettings";
 import {
   Typography,
   Box,
@@ -71,7 +71,7 @@ export function ExtensionsTab() {
     queryFn: () => fetchAllSettings(),
   });
 
-  const { data: extData, isLoading: extensionsLoading } = useQuery({
+  const { data: extData, isLoading: extensionsLoading, isFetching: extensionsFetching, error: extensionsError, refetch: refetchExtensions } = useQuery({
     queryKey: ["extensions", kindTab, showNsfw, page],
     queryFn: () => fetchSourceExtensions(page, pageSize, undefined, kindTab, showNsfw),
     staleTime: 60 * 1000,
@@ -79,7 +79,7 @@ export function ExtensionsTab() {
 
 
   const normalizeExtId = (id: unknown) =>
-    String(id ?? "").replace(/^tachiyomi:/, "").toLowerCase();
+    String(id ?? "").replace(/^(tachiyomi|lnreader|aidoku|paperback|compat):/, "").toLowerCase();
 
   const mergeInstallState = (list: ManifestExtension[]) => {
     const seen = new Set<string>();
@@ -91,31 +91,19 @@ export function ExtensionsTab() {
         return true;
       })
       .map((ext: any) => {
-        const extType = String(ext.extension_type || "").toLowerCase();
-        if (extType === "lnreader" || extType === "aidoku") {
-          const installed =
-            ext.is_loaded === true ||
-            ext.is_active === true ||
-            ext.download_status === "completed";
-          return {
-            ...ext,
-            kind: String(ext.kind || "comic").toLowerCase(),
-            isInstalled: installed,
-            isActive: installed,
-            source_name: ext.source_name || "",
-            source_id: ext.source_id,
-          };
-        }
         const activeExt = settingsData?.active_extensions?.find(
           (a: any) => normalizeExtId(a.id) === normalizeExtId(ext.id),
         );
+        const installed = ext.is_loaded === true || ext.download_status === "completed";
+        const hasActiveExtensionState = Array.isArray(settingsData?.active_extensions);
+        const isActive = hasActiveExtensionState
+          ? activeExt?.is_active === true
+          : ext.is_active === true;
         return {
           ...ext,
           kind: String(ext.kind || "comic").toLowerCase(),
-          isInstalled: activeExt
-            ? activeExt.download_status === "completed" || activeExt.is_active
-            : false,
-          isActive: activeExt ? activeExt.is_active : false,
+          isInstalled: installed || Boolean(activeExt),
+          isActive,
           source_name: ext.source_name || "",
           source_id: ext.source_id,
         };
@@ -137,7 +125,6 @@ export function ExtensionsTab() {
 
   useEffect(() => {
     setPage(1);
-    setAccumulated([]);
   }, [kindTab, showNsfw]);
 
   const extensionsWithInstallState = useMemo(
@@ -194,6 +181,7 @@ export function ExtensionsTab() {
       });
       setDownloadingExtId(null);
       reset();
+      invalidateAllSettingsCache();
       queryClient.invalidateQueries({ queryKey: ["allSettings"] });
       queryClient.invalidateQueries({ queryKey: ["extensions"] });
       queryClient.invalidateQueries({ queryKey: ["sources"] });
@@ -201,6 +189,7 @@ export function ExtensionsTab() {
   }, [completed, downloadingExtId, queryClient, reset, extensionsWithInstallState]);
 
   useEffect(() => {
+    invalidateAllSettingsCache();
     queryClient.invalidateQueries({ queryKey: ["sources"] });
     queryClient.invalidateQueries({ queryKey: ["extensions"] });
     queryClient.invalidateQueries({ queryKey: ["allSettings"] });
@@ -219,6 +208,7 @@ export function ExtensionsTab() {
     setActivating(id);
     try {
       await setActiveExtension(id, true);
+      invalidateAllSettingsCache();
       setSnackbar({ open: true, message: `"${name}" has been activated`, severity: "success" });
       queryClient.invalidateQueries({ queryKey: ["sources"] });
       queryClient.invalidateQueries({ queryKey: ["extensions"] });
@@ -239,6 +229,7 @@ export function ExtensionsTab() {
     setActivating(id);
     try {
       await setActiveExtension(id, false);
+      invalidateAllSettingsCache();
       setSnackbar({ open: true, message: `"${name}" has been deactivated`, severity: "success" });
       queryClient.invalidateQueries({ queryKey: ["sources"] });
       queryClient.invalidateQueries({ queryKey: ["extensions"] });
@@ -258,6 +249,7 @@ export function ExtensionsTab() {
     setUninstallDialog({ open: false, extensionId: "", extensionName: "" });
     try {
       await uninstallExtension(id);
+      invalidateAllSettingsCache();
       setSnackbar({ open: true, message: `"${name}" has been uninstalled`, severity: "success" });
       queryClient.invalidateQueries({ queryKey: ["allSettings"] });
       queryClient.invalidateQueries({ queryKey: ["sources"] });
@@ -295,7 +287,7 @@ export function ExtensionsTab() {
     }
   };
 
-  if (extensionsLoading && accumulated.length === 0) {
+  if ((extensionsLoading || extensionsFetching) && accumulated.length === 0) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
         <CircularProgress sx={{ color: theme.palette.primary.main }} />
@@ -365,6 +357,14 @@ export function ExtensionsTab() {
       <Box sx={{ px: { xs: 1, sm: 2 }, pb: 3 }}>
         {visibleExtensions.length === 0 ? (
           <Box sx={{ p: { xs: 2, sm: 4 }, textAlign: "center" }}>
+            {extensionsError ? (
+              <>
+                <Alert severity="error" sx={{ mb: 2, textAlign: "left" }}>
+                  Failed to load extensions: {(extensionsError as Error).message}
+                </Alert>
+                <Button variant="outlined" onClick={() => void refetchExtensions()}>Retry</Button>
+              </>
+            ) : (
             <Typography variant="body1" sx={{ color: theme.palette.text.secondary }}>
               {searchQuery.trim()
                 ? `No extensions match "${searchQuery.trim()}"`
@@ -374,6 +374,7 @@ export function ExtensionsTab() {
                     ? "No novel extensions available"
                     : "No comic extensions available"}
             </Typography>
+            )}
           </Box>
         ) : (
           <Box
@@ -476,32 +477,37 @@ export function ExtensionsTab() {
                           >
                             Install
                           </Button>
-                        ) : isExternal ? (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => navigate(`/extension/${encodeURIComponent(ext.id)}`)}
-                          >
-                            Open
-                          </Button>
-                        ) : ext.isActive ? (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            disabled={!!activating}
-                            onClick={() => handleDeactivateExtension(ext.id, ext.name)}
-                          >
-                            Deactivate
-                          </Button>
                         ) : (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            disabled={!!activating}
-                            onClick={() => handleActivateExtension(ext.id, ext.name)}
-                          >
-                            Activate
-                          </Button>
+                          <>
+                            {isExternal && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={() => navigate(`/extension/${encodeURIComponent(ext.id)}`)}
+                              >
+                                Open
+                              </Button>
+                            )}
+                            {ext.isActive ? (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                disabled={!!activating}
+                                onClick={() => handleDeactivateExtension(ext.id, ext.name)}
+                              >
+                                Deactivate
+                              </Button>
+                            ) : (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                disabled={!!activating}
+                                onClick={() => handleActivateExtension(ext.id, ext.name)}
+                              >
+                                Activate
+                              </Button>
+                            )}
+                          </>
                         )}
                         {ext.isInstalled && (
                           <Tooltip title="Uninstall">

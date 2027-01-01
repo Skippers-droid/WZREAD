@@ -4,6 +4,9 @@ import { useQuery } from '@tanstack/react-query';
 import type { Source, SourceWithExtensions } from '~/components/types/api';
 
 export function getActiveExtensionIds(source: SourceWithExtensions): string[] {
+  if (Array.isArray(source.extensions)) {
+    return source.extensions.filter((extension) => extension.is_active).map((extension) => extension.id);
+  }
   if (!source.loaded_extension_ids || !source.loaded_extensions_active) {
     return [];
   }
@@ -31,7 +34,7 @@ export function fetchActiveSource(): Promise<Source | null> {
 
 export function saveSource(data: {
   source_name: string;
-  source_link?: string;
+  source_link: string;
   is_active: boolean;
 }): Promise<Source> {
   return invokeEvent<Source>('save_source', data);

@@ -1,10 +1,10 @@
 use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
-use crate::runtime::aidoku::AidokuRuntime;
-use crate::runtime::cjs::CjsRuntime;
-use crate::runtime::lnreader::LnReaderRuntime;
-use crate::runtime::paperback::PaperbackRuntime;
-use crate::runtime::compat::CompatRuntime;
-use crate::runtime::{
+use crate::compat::aidoku::AidokuRuntime;
+use crate::compat::cjs::CjsRuntime;
+use crate::compat::lnreader::LnReaderRuntime;
+use crate::compat::paperback::PaperbackRuntime;
+use crate::compat::compat::CompatRuntime;
+use crate::compat::{
     BookInfo, Capabilities, EngineKind, PageResult, SourceError, SourceFuture, SourceId,
     SourceResult, SourceRuntime,
 };

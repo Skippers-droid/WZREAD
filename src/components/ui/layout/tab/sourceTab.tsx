@@ -22,7 +22,6 @@ export function SourcesTab() {
   const [sources, setSources] = useState<any[]>([])
   const [catalog, setCatalog] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [catalogLoading, setCatalogLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -34,14 +33,7 @@ export function SourcesTab() {
         if (!active) return
         setSources(data)
         setError(null)
-      } catch (err) {
-        if (active) setError((err as Error).message)
-      } finally {
-        if (active) setIsLoading(false)
-      }
-      try {
-        setCatalogLoading(true)
-        const external = sources.filter((source: any) => {
+        const external = data.filter((source: any) => {
           const link = String(source.source_link ?? '')
           return link.startsWith('lnreader:') || link.startsWith('aidoku:')
         })
@@ -52,12 +44,14 @@ export function SourcesTab() {
               .catch(() => []),
           ),
         )
-        if (!active) return
-        setCatalog(lists.flat())
-      } catch {
-        if (active) setCatalog([])
+        if (active) setCatalog(lists.flat())
+      } catch (err) {
+        if (active) {
+          setError((err as Error).message)
+          setCatalog([])
+        }
       } finally {
-        if (active) setCatalogLoading(false)
+        if (active) setIsLoading(false)
       }
     }
     load()
@@ -76,7 +70,7 @@ export function SourcesTab() {
           name: ext.name,
           kind: ext.kind,
           cover: ext.cover,
-          is_active: Boolean(ext.is_loaded || ext.is_active || ext.download_status === 'completed'),
+          is_active: Boolean(ext.is_active),
         }))
       return { ...source, extensions: entries }
     }
@@ -86,7 +80,7 @@ export function SourcesTab() {
   const getActiveExtensions = (source: any) => {
     if (Array.isArray(source.extensions)) {
       return source.extensions
-        .filter((e: any) => e.is_active || e.is_loaded || e.download_status === 'completed')
+        .filter((e: any) => e.is_active)
         .map((e: any) => e.id)
     }
     if (!source.loaded_extension_ids || !source.loaded_extensions_active) {
@@ -159,20 +153,6 @@ export function SourcesTab() {
         >
           Go to Settings
         </Button>
-      </Box>
-    )
-  }
-
-  const waitingForExternal = mergedSources.some(
-    (source: any) =>
-      source.is_active &&
-      String(source.source_link ?? '').match(/^(lnreader:|aidoku:)/) &&
-      catalogLoading,
-  )
-  if (waitingForExternal) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 400 }}>
-        <CircularProgress sx={{ color: theme.palette.primary.main }} />
       </Box>
     )
   }

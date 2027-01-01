@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
-use wzread_core::models::EpisodeStream;
-use crate::auth;
+use crate::models::EpisodeStream;
+use crate::server::auth;
 
 const SESSION_TTL: Duration = Duration::from_secs(900);
 const MAX_WINDOW_BYTES: usize = 4 * 1024 * 1024;
@@ -329,7 +329,7 @@ async fn handle_conn(mut session: actix_ws::Session, mut stream: actix_ws::Messa
                     match kind {
                         "account.auth" => {
                             let given = payload.get("token").and_then(|v| v.as_str()).unwrap_or_default();
-                            if let Some(ctx) = wzread_core::accounts::context_for_session(given) {
+                            if let Some(ctx) = crate::accounts::context_for_session(given) {
                                 account_id = Some(ctx.account_id);
                                 let _ = session.text(reply(id, "ok", Some(json!({"authenticated": true})))).await;
                             } else {

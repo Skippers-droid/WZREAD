@@ -166,7 +166,17 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
                 app_data_dir.display()
             )
         })?;
-        let public_dir = android_external_data_dir().unwrap_or_else(|| app_data_dir.clone());
+        let public_dir = match android_external_data_dir() {
+            Some(dir) => dir,
+            None => {
+                let fallback = app_data_dir.clone();
+                tracing::warn!(
+                    "Android external app-specific storage is unavailable; using {}",
+                    fallback.display()
+                );
+                fallback
+            }
+        };
         std::fs::create_dir_all(&public_dir).map_err(|e| {
             format!(
                 "cannot create app data directory {}: {e}",
@@ -207,7 +217,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
     wzread_core::context::set_account_unused_hook(Box::new(|account_id| {
         crate::commands::sync::stop_host_for_account(account_id);
     }));
-    let _ = wzread_core::context::set_server_info_provider(Box::new(wzread_server::info));
+    let _ = wzread_core::context::set_server_info_provider(Box::new(wzread_core::server::info));
     wzread_core::context::set_app_event_forwarder(Box::new(|payload| {
         use tauri::Emitter;
         if let Some(app) = crate::webview_bridge::get_app_handle() {
@@ -312,7 +322,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             let unloaded =
-                wzsource::runtime::registry().unload_idle(std::time::Duration::from_secs(600));
+                wzsource::compat::registry().unload_idle(std::time::Duration::from_secs(600));
             if unloaded > 0 {
                 tracing::info!("Unloaded {} idle source engine contexts", unloaded);
             }

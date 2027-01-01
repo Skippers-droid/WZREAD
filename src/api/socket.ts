@@ -1,4 +1,4 @@
-import { getDeviceToken, isAndroidPlatform, isTauriRuntime, pairDevice, rawTauriInvoke } from './runtime';
+import { getDeviceToken, isTauriRuntime, pairDevice, rawTauriInvoke } from './runtime';
 import { getStoredAccount } from './account';
 
 export interface ServerFrame {
@@ -8,6 +8,12 @@ export interface ServerFrame {
 }
 
 export type PushHandler = (frame: ServerFrame) => void;
+
+export function isSocketTransportError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/request (timed out|failed)/i.test(message)) return false;
+  return /websocket|web socket|socket .*closed|connection failed|unavailable|Tauri IPC unavailable/i.test(message);
+}
 
 interface PendingRequest {
   resolve: (value: any) => void;
@@ -119,6 +125,7 @@ class WsClient {
         }
       };
       ws.onclose = () => {
+        for (const waiter of this.authWaiters.splice(0)) waiter(false);
         if (this.ws === ws) {
           this.ws = null;
           this.failAll(new Error('WebSocket closed'));
@@ -139,7 +146,12 @@ class WsClient {
           },
         }),
       );
-      const ok = await authed;
+      let authTimeout: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<boolean>((resolve) => {
+        authTimeout = setTimeout(() => resolve(false), 5000);
+      });
+      const ok = await Promise.race([authed, timeout]);
+      if (authTimeout) clearTimeout(authTimeout);
       if (!ok) {
         ws.close();
         return null;
@@ -164,6 +176,7 @@ class WsClient {
       this.hadConnected = true;
       return ws;
     } catch {
+      for (const waiter of this.authWaiters.splice(0)) waiter(false);
       return null;
     }
   }
@@ -313,9 +326,6 @@ class WsClient {
     payload: any = {},
     timeoutMs = 30000,
   ): Promise<T | null> {
-    if (isAndroidPlatform()) {
-      throw new Error('WebSocket unavailable');
-    }
     const ws = await this.connect();
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       return this.enqueueRequest<T>(type, payload, timeoutMs);

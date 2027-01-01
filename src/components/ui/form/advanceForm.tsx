@@ -12,6 +12,7 @@ import {
   Button,
   Chip,
   Switch,
+  MenuItem,
   Snackbar,
   Alert,
   useTheme,
@@ -33,6 +34,7 @@ export function AdvanceForm() {
   const [newMaxFrameMb, setNewMaxFrameMb] = useState('');
   const [allowUncheckedSites, setAllowUncheckedSites] = useState(false);
   const [devMode, setDevMode] = useState(false);
+  const [compatibilityLayer, setCompatibilityLayer] = useState<'auto' | 'java' | 'apk'>('auto');
   const [cacheCleaning, setCacheCleaning] = useState(false);
   const [loading, setLoading] = useState(true);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
@@ -76,6 +78,11 @@ export function AdvanceForm() {
 
       const devVal = settings?.developer_mode;
       setDevMode(devVal === true || devVal === 'true' || devVal === 1);
+
+      const layer = settings?.compatibility_layer;
+      if (layer === 'java' || layer === 'apk' || layer === 'auto') {
+        setCompatibilityLayer(layer);
+      }
 
     } catch (error) {
       console.error('Failed to load settings:', error);
@@ -158,6 +165,16 @@ export function AdvanceForm() {
         message: t('settings.failed_to_save'),
         severity: 'error',
       });
+    }
+  };
+
+  const saveCompatibilityLayer = async (value: 'auto' | 'java' | 'apk') => {
+    try {
+      await setSetting('compatibility_layer', value);
+      setCompatibilityLayer(value);
+      setSnackbar({ open: true, message: 'Compatibility layer updated', severity: 'success' });
+    } catch (error) {
+      setSnackbar({ open: true, message: (error as Error).message || t('settings.failed_to_save'), severity: 'error' });
     }
   };
 
@@ -410,7 +427,7 @@ export function AdvanceForm() {
           </Box>
         </Box>
 
-        <Box sx={{ p: { xs: 1, sm: 2 } }}>
+        <Box sx={{ p: { xs: 1, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
             <Box>
               <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
@@ -428,7 +445,7 @@ export function AdvanceForm() {
           </Box>
         </Box>
 
-        <Box sx={{ p: { xs: 1, sm: 2 } }}>
+        <Box sx={{ p: { xs: 1, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
             <Box>
               <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
@@ -457,7 +474,7 @@ export function AdvanceForm() {
           </Box>
         </Box>
 
-        <Box sx={{ p: { xs: 1, sm: 2 } }}>
+        <Box sx={{ p: { xs: 1, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}` }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
             <Box>
               <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
@@ -512,15 +529,10 @@ export function AdvanceForm() {
               </Box>
             </Box>
 
-            <Box sx={{ p: { xs: 1, sm: 2 } }}>
-              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600, mt: 0.5, mb: 0.5 }}>
-                Screen size
-              </Typography>
-            </Box>
           </>
         )}
 
-        <Box sx={{ p: { xs: 1, sm: 2 }, borderTop: `1px solid ${theme.palette.divider}` }}>
+        <Box sx={{ p: { xs: 1, sm: 2 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, gap: 2 }}>
             <Box>
               <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
@@ -542,6 +554,31 @@ export function AdvanceForm() {
             >
               {cacheCleaning ? 'Cleaning...' : 'Delete'}
             </Button>
+          </Box>
+        </Box>
+
+        <Box sx={{ p: { xs: 1, sm: 2 }, borderTop: `1px solid ${theme.palette.divider}` }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+            <Box>
+              <Typography variant="body1" sx={{ color: theme.palette.text.primary, fontWeight: 600 }}>
+                Compatibility layer
+              </Typography>
+              <Typography variant="caption" sx={{ color: theme.palette.text.secondary }}>
+                Choose Java/JAR or Android APK/DEX execution
+              </Typography>
+            </Box>
+            <TextField
+              select
+              size="small"
+              label="Compatibility layer"
+              value={compatibilityLayer}
+              onChange={(event) => void saveCompatibilityLayer(event.target.value as 'auto' | 'java' | 'apk')}
+              sx={{ minWidth: 180 }}
+            >
+              <MenuItem value="auto">Auto</MenuItem>
+              <MenuItem value="java">Java / JAR</MenuItem>
+              <MenuItem value="apk">APK / DEX</MenuItem>
+            </TextField>
           </Box>
         </Box>
 

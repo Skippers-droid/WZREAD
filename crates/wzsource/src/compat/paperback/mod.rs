@@ -1,5 +1,5 @@
 use crate::models::{ChapterImagesResult, EpisodeStreamsResult, NovelChapterResult};
-use crate::runtime::{
+use crate::compat::{
     unsupported, BookInfo, Capabilities, ChapterInfo, EngineKind, ListItem, PageResult,
     SourceError, SourceFuture, SourceId, SourceResult, SourceRuntime,
 };
@@ -87,7 +87,7 @@ pub fn visible_in_catalog(entry: &PaperbackSourceEntry, allow_adult: bool) -> bo
 }
 
 pub async fn fetch_versioning(registry_url: &str) -> anyhow::Result<Vec<PaperbackSourceEntry>> {
-    crate::runtime::aidoku::package::require_https(registry_url)?;
+    crate::compat::aidoku::package::require_https(registry_url)?;
     let bytes = crate::net::fetch_simple(registry_url, 4 * 1024 * 1024).await?;
     let body = String::from_utf8_lossy(&bytes);
     parse_versioning(&body, registry_url)
@@ -202,12 +202,12 @@ fn native_functions(context: &rquickjs::Context) {
             let _ = ctx.globals().set("__wz_state_set", func);
         }
         if let Ok(func) = Function::new(ctx.clone(), |key: String| -> String {
-            crate::runtime::paperback::secure_get(&key).unwrap_or_default()
+            crate::compat::paperback::secure_get(&key).unwrap_or_default()
         }) {
             let _ = ctx.globals().set("__wz_secure_get", func);
         }
         if let Ok(func) = Function::new(ctx.clone(), |key: String, value: String| {
-            crate::runtime::paperback::secure_set(&key, &value)
+            crate::compat::paperback::secure_set(&key, &value)
         }) {
             let _ = ctx.globals().set("__wz_secure_set", func);
         }

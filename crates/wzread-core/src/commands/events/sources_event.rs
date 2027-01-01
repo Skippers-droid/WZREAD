@@ -113,11 +113,6 @@ pub async fn dispatch(
             Ok(json!({ "extensions": result }))
         }
         "set_active_extension" => {
-            let active_id = req_str(payload, "extension_id");
-            if active_id.starts_with("lnreader:") || active_id.starts_with("aidoku:") {
-                crate::extension::ExtensionHandler::invalidate().await;
-                return Ok(Value::Null);
-            }
             let mut conn = DbConn::get(pool).map_err(|e| e.to_string())?;
             SourceService::set_active_extension(
                 &mut conn,
@@ -125,13 +120,16 @@ pub async fn dispatch(
                 req_bool(payload, "is_active"),
             )
             .map_err(|e| e.to_string())?;
-            crate::extension::ExtensionHandler::invalidate().await;
+            crate::extension::ExtensionHandler::invalidate_runtime().await;
             Ok(Value::Null)
         }
         "uninstall_extension" => {
             let extension_id = req_str(payload, "extension_id");
             if extension_id.starts_with("lnreader:") {
                 crate::commands::extensions::repositories::uninstall_lnreader_plugin(&extension_id)
+                    .map_err(|e| e.to_string())?;
+                let mut conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+                SourceService::uninstall_extension(&mut conn, &extension_id)
                     .map_err(|e| e.to_string())?;
                 crate::extension::ExtensionHandler::invalidate().await;
                 return Ok(Value::Null);
@@ -141,6 +139,9 @@ pub async fn dispatch(
                     &extension_id,
                 )
                 .map_err(|e| e.to_string())?;
+                let mut conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+                SourceService::uninstall_extension(&mut conn, &extension_id)
+                    .map_err(|e| e.to_string())?;
                 crate::extension::ExtensionHandler::invalidate().await;
                 return Ok(Value::Null);
             }

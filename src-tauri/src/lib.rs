@@ -1,5 +1,5 @@
 pub use wzread_core::{accounts, commands, db, extension, http_client, models, sync};
-pub use wzread_server as server;
+pub use wzread_core::server;
 
 pub mod bootstrap;
 pub mod native;
@@ -38,6 +38,11 @@ pub fn run() {
     }
     #[cfg(target_os = "android")]
     let _log_file: Option<PathBuf> = None;
+
+    #[cfg(target_os = "android")]
+    if let Some(dir) = android_jni::external_data_dir() {
+        paths::set_app_data_dir(dir);
+    }
 
     let extensions_dir = paths::extensions_dir().unwrap_or_else(PathBuf::new);
 

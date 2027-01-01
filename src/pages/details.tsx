@@ -24,6 +24,13 @@ export function Details() {
     existingComic,
     isInLibrary,
     chaptersWithStatus,
+    chapterPage,
+    setChapterPage,
+    chapterSort,
+    setChapterSort,
+    chapterPerPage,
+    chapterTotal,
+    hasMoreChapters,
     tags,
     isSaving,
     isTracking,
@@ -36,7 +43,7 @@ export function Details() {
     snackbar,
   } = useDetails();
 
-  if (isLoading) {
+  if (isLoading && !mangaData) {
     return (
       <Box
         sx={{
@@ -51,7 +58,7 @@ export function Details() {
     );
   }
 
-  if (error || !mangaData || !mangaData.id) {
+  if (!mangaData || !mangaData.id) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', flexDirection: 'column', gap: 2, px: 3, textAlign: 'center' }}>
         <Typography variant="h5" color={theme.palette.text.secondary}>
@@ -98,13 +105,24 @@ export function Details() {
         <Container maxWidth="lg" sx={{ py: 4 }}>
           <DetailsInfo
             title={mangaData.title}
-            altTitle={mangaData.altTitle}
+            altTitle={mangaData.alt_title ?? mangaData.altTitle}
             author={mangaData.author}
             status={mangaData.status}
             genres={mangaData.genres}
             description={mangaData.description}
             cover={mangaData.cover}
             chapters={chaptersWithStatus || []}
+            firstChapter={mangaData.first_chapter}
+            chapterPage={chapterPage}
+            chapterPerPage={chapterPerPage}
+            chapterTotal={chapterTotal}
+            hasMoreChapters={hasMoreChapters}
+            onChapterPageChange={setChapterPage}
+            sortOrder={chapterSort === 'asc' ? 'oldest' : 'newest'}
+            onSortOrderChange={(order) => {
+              setChapterSort(order === 'oldest' ? 'asc' : 'desc');
+              setChapterPage(1);
+            }}
             extensionId={extensionId}
             id={id}
             comicId={savedComicId || existingComic?.id}

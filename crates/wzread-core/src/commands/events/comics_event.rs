@@ -8,6 +8,148 @@ use crate::models::{ReorderTagsInput, SaveComicInput, SaveTagInput};
 use crate::services::ComicService;
 use serde_json::Value;
 
+const MANGA_INFO_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+type MangaInfoCacheKey = (i64, String, String);
+static MANGA_INFO_CACHE: once_cell::sync::Lazy<
+    std::sync::Mutex<std::collections::HashMap<MangaInfoCacheKey, (std::time::Instant, Value)>>,
+> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn manga_info_cache_key(pool: &DbPool, extension_id: &str, id: &str) -> MangaInfoCacheKey {
+    (pool.account_id(), extension_id.to_string(), id.to_string())
+}
+
+fn cached_manga_info(pool: &DbPool, extension_id: &str, id: &str) -> Option<Value> {
+    let key = manga_info_cache_key(pool, extension_id, id);
+    let mut guard = MANGA_INFO_CACHE.lock().ok()?;
+    let entry = guard.get(&key)?.clone();
+    if entry.0.elapsed() >= MANGA_INFO_CACHE_TTL {
+        guard.remove(&key);
+        return None;
+    }
+    Some(entry.1)
+}
+
+fn store_manga_info(pool: &DbPool, extension_id: &str, id: &str, value: &Value) {
+    if value.get("error").is_some() {
+        return;
+    }
+    if let Ok(mut guard) = MANGA_INFO_CACHE.lock() {
+        guard.insert(
+            manga_info_cache_key(pool, extension_id, id),
+            (std::time::Instant::now(), value.clone()),
+        );
+    }
+}
+
+pub fn invalidate_manga_info_cache() {
+    if let Ok(mut guard) = MANGA_INFO_CACHE.lock() {
+        guard.clear();
+    }
+}
+
+fn chapter_number(value: &Value) -> f64 {
+    value
+        .get("number")
+        .and_then(|number| {
+            number
+                .as_f64()
+                .or_else(|| number.as_str().and_then(|value| value.parse().ok()))
+        })
+        .unwrap_or(0.0)
+}
+
+fn chapter_date(value: &Value) -> String {
+    value
+        .get("date")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn paginate_manga_chapters(manga: &mut Value, payload: &Value) {
+    let Some(per_page) = payload
+        .get("chapter_per_page")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
+    else {
+        return;
+    };
+    let page = payload
+        .get("chapter_page")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    let per_page = per_page.clamp(1, 200);
+    let descending = payload
+        .get("chapter_sort")
+        .and_then(Value::as_str)
+        .map(|value| {
+            value.eq_ignore_ascii_case("desc") || value.eq_ignore_ascii_case("newest")
+        })
+        .unwrap_or(true);
+    let Some(object) = manga.as_object_mut() else {
+        return;
+    };
+    let mut chapters = object
+        .get("chapters")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let total = chapters.len();
+    chapters.sort_by(|a, b| {
+        let order = chapter_date(a)
+            .cmp(&chapter_date(b))
+            .then_with(|| {
+                chapter_number(a)
+                    .partial_cmp(&chapter_number(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        if descending { order.reverse() } else { order }
+    });
+    let first_chapter = chapters
+        .iter()
+        .filter(|chapter| chapter.get("is_locked").and_then(Value::as_bool) != Some(true))
+        .min_by(|a, b| {
+            chapter_number(a)
+                .partial_cmp(&chapter_number(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .cloned();
+    let latest_chapter = chapters
+        .iter()
+        .max_by(|a, b| {
+            chapter_number(a)
+                .partial_cmp(&chapter_number(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .cloned();
+    let start = ((page - 1) as usize).saturating_mul(per_page as usize);
+    let end = start.saturating_add(per_page as usize).min(total);
+    let page_chapters = if start <= total {
+        chapters[start..end].to_vec()
+    } else {
+        Vec::new()
+    };
+    object.insert("chapters".to_string(), Value::Array(page_chapters));
+    object.insert("chapter_total".to_string(), Value::from(total as u64));
+    object.insert("chapter_page".to_string(), Value::from(page));
+    object.insert("chapter_per_page".to_string(), Value::from(per_page));
+    object.insert("has_more_chapters".to_string(), Value::Bool(end < total));
+    if let Some(first) = first_chapter {
+        object.insert("first_chapter".to_string(), first);
+    }
+    if let Some(latest) = latest_chapter {
+        object.insert(
+            "latest_chapter".to_string(),
+            Value::from(chapter_number(&latest)),
+        );
+        object.insert(
+            "latest_chapter_date".to_string(),
+            Value::String(chapter_date(&latest)),
+        );
+    }
+}
+
 fn attach_source(mut item: Value, ext_id: &str) -> Value {
     if let Some(obj) = item.as_object_mut() {
         obj.insert(
@@ -289,7 +431,7 @@ pub async fn dispatch(
                             format!("Local library item not found: {} (run a library scan)", id)
                         })?
                 };
-                let manga = if include_manga {
+                let mut manga = if include_manga {
                     Some(
                         crate::commands::library::library_scan::local_manga_info(pool, &comic)
                             .await?,
@@ -297,11 +439,14 @@ pub async fn dispatch(
                 } else {
                     None
                 };
+                if let Some(manga) = manga.as_mut() {
+                    paginate_manga_chapters(manga, payload);
+                }
                 return Ok(serde_json::json!({ "comic": comic, "manga": manga }));
             }
 
             if crate::extension::provider::is_compat(&extension_id) {
-                let manga = if include_manga {
+                let mut manga = if include_manga {
                     match crate::extension::provider::manga_info(&extension_id, &id).await {
                         Ok(v) => Some(v),
                         Err(e) => Some(serde_json::json!({ "error": e.to_string() })),
@@ -309,6 +454,9 @@ pub async fn dispatch(
                 } else {
                     None
                 };
+                if let Some(manga) = manga.as_mut() {
+                    paginate_manga_chapters(manga, payload);
+                }
                 return Ok(serde_json::json!({ "comic": null, "manga": manga }));
             }
 
@@ -317,7 +465,7 @@ pub async fn dispatch(
                     let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
                     ComicService::get_comic(&conn, &extension_id, &id).map_err(|e| e.to_string())?
                 };
-                let manga = if include_manga {
+                let mut manga = if include_manga {
                     match crate::sync::tracker::api::mangabaka_manga_info(&id).await {
                         Ok(v) => Some(v),
                         Err(e) => Some(serde_json::json!({ "error": e.to_string() })),
@@ -325,6 +473,9 @@ pub async fn dispatch(
                 } else {
                     None
                 };
+                if let Some(manga) = manga.as_mut() {
+                    paginate_manga_chapters(manga, payload);
+                }
                 return Ok(serde_json::json!({ "comic": comic, "manga": manga }));
             }
 
@@ -332,17 +483,28 @@ pub async fn dispatch(
                 let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
                 ComicService::get_comic(&conn, &extension_id, &id).map_err(|e| e.to_string())?
             };
-            let manga = if include_manga {
-                let handler = crate::commands::events::extension_event::handler_for(pool, bus)?;
-                Some(
-                    handler
+            let mut manga = if include_manga {
+                if let Some(cached) = cached_manga_info(pool, &extension_id, &id) {
+                    Some(cached)
+                } else {
+                    let handler = crate::commands::events::extension_event::handler_for_extension(
+                        pool,
+                        bus,
+                        &extension_id,
+                    )?;
+                    let value = handler
                         .manga_info(&extension_id, &id)
                         .await
-                        .map_err(|e| e.to_string())?,
-                )
+                        .map_err(|e| e.to_string())?;
+                    store_manga_info(pool, &extension_id, &id, &value);
+                    Some(value)
+                }
             } else {
                 None
             };
+            if let Some(manga) = manga.as_mut() {
+                paginate_manga_chapters(manga, payload);
+            }
             Ok(serde_json::json!({ "comic": comic, "manga": manga }))
         }
         "delete_comic" => {

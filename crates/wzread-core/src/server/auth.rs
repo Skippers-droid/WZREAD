@@ -172,8 +172,8 @@ pub fn host_allowed(host: Option<&str>) -> bool {
 }
 
 pub fn token_device_id(token: &str) -> Option<i64> {
-    let pool = wzread_core::accounts::system::pool().ok()?;
-    let conn = wzread_core::db::DbConn::get(&pool).ok()?;
+    let pool = crate::accounts::system::pool().ok()?;
+    let conn = crate::db::DbConn::get(&pool).ok()?;
     let hash = sha256_hex(token);
     conn.conn()
         .query_row(

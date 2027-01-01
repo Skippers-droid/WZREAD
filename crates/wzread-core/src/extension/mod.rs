@@ -16,7 +16,7 @@ pub use wzsource::bus::ExtensionBus;
 
 struct WzSecureStore;
 
-impl wzsource::runtime::paperback::SecureStoreBridge for WzSecureStore {
+impl wzsource::compat::paperback::SecureStoreBridge for WzSecureStore {
     fn get(&self, key: &str) -> Option<String> {
         let ctx = crate::accounts::sessions::active_contexts().into_iter().find(|ctx| {
             crate::context::current_account().map(|id| id == ctx.account_id).unwrap_or(true)
@@ -35,5 +35,5 @@ impl wzsource::runtime::paperback::SecureStoreBridge for WzSecureStore {
 }
 
 pub fn init_runtime_bridges() {
-    wzsource::runtime::paperback::set_secure_store(std::sync::Arc::new(WzSecureStore));
+    wzsource::compat::paperback::set_secure_store(std::sync::Arc::new(WzSecureStore));
 }

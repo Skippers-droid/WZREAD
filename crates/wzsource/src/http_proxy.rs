@@ -362,7 +362,7 @@ fn reason_phrase(status: u16) -> String {
         .to_string()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
 async fn send(
     extension_id: &str,
     method: &str,
@@ -507,7 +507,7 @@ fn header_map_to_plain(headers: &http::HeaderMap) -> HashMap<String, String> {
     out
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 async fn send(
     _extension_id: &str,
     method: &str,

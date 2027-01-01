@@ -4,9 +4,9 @@ use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use wzread_core::accounts::AccountContext;
-use wzread_core::db::{DbConn, DbPool};
-use wzread_core::extension::bus::ExtensionBus;
+use crate::accounts::AccountContext;
+use crate::db::{DbConn, DbPool};
+use crate::extension::bus::ExtensionBus;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Access {
@@ -209,61 +209,61 @@ router! {
     "settings.set" => Account, "ok", (fn h_settings_set),
     "subscribe" => Public, "events", (fn h_subscribe),
     "delete_unregistered_extensions" => Host, "events", (fn h_purge_extensions),
-    "get_active_source" => Account, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "save_source" => Host, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "set_active_source" => Host, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "delete_source" => Host, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "get_source_extensions" => Account, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "get_active_extensions" => Account, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "get_extension_by_id" => Account, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "set_active_extension" => Account, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "uninstall_extension" => Host, "events", (op wzread_core::commands::events::sources_event::dispatch),
-    "get_pagination_extensions" => Account, "events", (op wzread_core::commands::events::extension_event::dispatch),
-    "get_episode_streams" => Account, "events", (op wzread_core::commands::events::extension_event::dispatch),
-    "get_novel_chapter" => Account, "events", (op wzread_core::commands::events::extension_event::dispatch),
-    "get_chapter_data" => Account, "events", (op wzread_core::commands::events::extension_event::dispatch),
-    "download_extension" => Host, "events", (op wzread_core::commands::events::extension_event::dispatch),
-    "get_all_comics" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "get_library_comics" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "save_comic" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "get_comic_details" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "delete_comic" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "save_tag" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "delete_tag" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "reorder_tags" => Account, "events", (op wzread_core::commands::events::comics_event::dispatch),
-    "get_cached_chapter_images" => Account, "events", (op wzread_core::commands::events::chapters_event::dispatch),
-    "get_page_bytes" => Account, "events", (op wzread_core::commands::events::extension_event::dispatch),
-    "delete_chapter_download" => Account, "events", (op wzread_core::commands::events::chapters_event::dispatch),
-    "get_reading_history" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "get_reading_history_ext" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "get_last_read_ext" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "get_chapter_history_ext" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "delete_chapter_history_ext" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "save_reading_history_event" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "get_reading_history_event" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "delete_all_reading_history" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "get_statistics" => Account, "events", (op wzread_core::commands::events::history_event::dispatch),
-    "get_settings" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "save_settings" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "get_user_agent" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "save_user_agent" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "get_trackers" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "set_tracker" => Host, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "verify_tracker" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "sync_tracked_comic" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "mangaupdates_search" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "mangaupdates_login" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "set_tts_settings" => Account, "events", (op wzread_core::commands::events::settings_event::dispatch),
-    "get_backup_data" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "restore_backup" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "import_backup_manga" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "get_unassigned_comics" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "auto_migrate" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "migrate_mangabaka_library" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "import_bookmarks" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "delete_unmigrated_comic" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "assign_unmigrated_comic" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
-    "import_tachibk" => Account, "events", (op0 wzread_core::commands::events::backup_event::dispatch),
+    "get_active_source" => Account, "events", (op crate::commands::events::sources_event::dispatch),
+    "save_source" => Host, "events", (op crate::commands::events::sources_event::dispatch),
+    "set_active_source" => Host, "events", (op crate::commands::events::sources_event::dispatch),
+    "delete_source" => Host, "events", (op crate::commands::events::sources_event::dispatch),
+    "get_source_extensions" => Account, "events", (op crate::commands::events::sources_event::dispatch),
+    "get_active_extensions" => Account, "events", (op crate::commands::events::sources_event::dispatch),
+    "get_extension_by_id" => Account, "events", (op crate::commands::events::sources_event::dispatch),
+    "set_active_extension" => Account, "events", (op crate::commands::events::sources_event::dispatch),
+    "uninstall_extension" => Host, "events", (op crate::commands::events::sources_event::dispatch),
+    "get_pagination_extensions" => Account, "events", (op crate::commands::events::extension_event::dispatch),
+    "get_episode_streams" => Account, "events", (op crate::commands::events::extension_event::dispatch),
+    "get_novel_chapter" => Account, "events", (op crate::commands::events::extension_event::dispatch),
+    "get_chapter_data" => Account, "events", (op crate::commands::events::extension_event::dispatch),
+    "download_extension" => Host, "events", (op crate::commands::events::extension_event::dispatch),
+    "get_all_comics" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "get_library_comics" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "save_comic" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "get_comic_details" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "delete_comic" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "save_tag" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "delete_tag" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "reorder_tags" => Account, "events", (op crate::commands::events::comics_event::dispatch),
+    "get_cached_chapter_images" => Account, "events", (op crate::commands::events::chapters_event::dispatch),
+    "get_page_bytes" => Account, "events", (op crate::commands::events::extension_event::dispatch),
+    "delete_chapter_download" => Account, "events", (op crate::commands::events::chapters_event::dispatch),
+    "get_reading_history" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "get_reading_history_ext" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "get_last_read_ext" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "get_chapter_history_ext" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "delete_chapter_history_ext" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "save_reading_history_event" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "get_reading_history_event" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "delete_all_reading_history" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "get_statistics" => Account, "events", (op crate::commands::events::history_event::dispatch),
+    "get_settings" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "save_settings" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "get_user_agent" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "save_user_agent" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "get_trackers" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "set_tracker" => Host, "events", (op crate::commands::events::settings_event::dispatch),
+    "verify_tracker" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "sync_tracked_comic" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "mangaupdates_search" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "mangaupdates_login" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "set_tts_settings" => Account, "events", (op crate::commands::events::settings_event::dispatch),
+    "get_backup_data" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "restore_backup" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "import_backup_manga" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "get_unassigned_comics" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "auto_migrate" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "migrate_mangabaka_library" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "import_bookmarks" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "delete_unmigrated_comic" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "assign_unmigrated_comic" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
+    "import_tachibk" => Account, "events", (op0 crate::commands::events::backup_event::dispatch),
 }
 
 fn default_page() -> i64 {
@@ -527,20 +527,20 @@ struct CloudflareDomainInput {
 }
 
 async fn h_platform(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(json!(wzread_core::commands::system::storage::platform().await?))
+    Ok(json!(crate::commands::system::storage::platform().await?))
 }
 
 async fn h_get_setting(ctx: &Ctx, payload: Value) -> Result<Value, String> {
-    crate::ws::read_setting(ctx.account.as_ref().map(|a| &a.pool), &payload, ctx.is_host).await
+    crate::server::ws::read_setting(ctx.account.as_ref().map(|a| &a.pool), &payload, ctx.is_host).await
 }
 
 async fn h_set_setting(ctx: &Ctx, payload: Value) -> Result<Value, String> {
-    crate::ws::write_setting(ctx.account.as_ref().map(|a| &a.pool), &payload, ctx.is_host).await?;
+    crate::server::ws::write_setting(ctx.account.as_ref().map(|a| &a.pool), &payload, ctx.is_host).await?;
     Ok(json!({ "success": true }))
 }
 
 async fn h_translate_text(ctx: &Ctx, input: TranslateTextInput) -> Result<Value, String> {
-    wzread_core::commands::system::translate::translate_text(
+    crate::commands::system::translate::translate_text(
         ctx.pool()?,
         &input.text,
         &input.from,
@@ -553,15 +553,15 @@ async fn h_translate_text(ctx: &Ctx, input: TranslateTextInput) -> Result<Value,
 }
 
 async fn h_get_app_state(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::settings::get_app_state(ctx.session.clone()).await
+    crate::commands::settings::get_app_state(ctx.session.clone()).await
 }
 
 async fn h_finish_onboarding(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::settings::finish_onboarding(ctx.session.clone()).await
+    crate::commands::settings::finish_onboarding(ctx.session.clone()).await
 }
 
 async fn h_save_initial_settings(ctx: &Ctx, input: SaveInitialSettingsInput) -> Result<Value, String> {
-    wzread_core::commands::settings::save_initial_settings(
+    crate::commands::settings::save_initial_settings(
         ctx.session.clone(),
         input.language,
         input.storage_dir,
@@ -570,90 +570,90 @@ async fn h_save_initial_settings(ctx: &Ctx, input: SaveInitialSettingsInput) -> 
 }
 
 async fn h_get_storage_dir(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(json!(wzread_core::commands::system::storage::get_storage_dir().await?))
+    Ok(json!(crate::commands::system::storage::get_storage_dir().await?))
 }
 
 async fn h_get_default_storage_dir(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
     Ok(json!(
-        wzread_core::commands::system::storage::get_default_storage_dir().await?
+        crate::commands::system::storage::get_default_storage_dir().await?
     ))
 }
 
 async fn h_set_storage_dir(_ctx: &Ctx, input: PathInput) -> Result<Value, String> {
-    Ok(json!(wzread_core::commands::system::storage::set_storage_dir(input.path).await?))
+    Ok(json!(crate::commands::system::storage::set_storage_dir(input.path).await?))
 }
 
 async fn h_scan_library(ctx: &Ctx, input: ScanLibraryInput) -> Result<Value, String> {
-    wzread_core::commands::library::library_scan::scan_library(ctx.session.clone(), input.storage_dir)
+    crate::commands::library::library_scan::scan_library(ctx.session.clone(), input.storage_dir)
         .await
 }
 
 async fn h_get_auto_update_enabled(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
     Ok(json!(
-        wzread_core::commands::extensions::extension_update::get_auto_update_enabled().await
+        crate::commands::extensions::extension_update::get_auto_update_enabled().await
     ))
 }
 
 async fn h_set_auto_update_enabled(_ctx: &Ctx, input: AutoUpdateInput) -> Result<Value, String> {
-    wzread_core::commands::extensions::extension_update::set_auto_update_enabled_cmd(input.enabled).await;
+    crate::commands::extensions::extension_update::set_auto_update_enabled_cmd(input.enabled).await;
     Ok(Value::Null)
 }
 
 async fn h_theme_safe_mode(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(json!(wzread_core::theme::theme_safe_mode().await?))
+    Ok(json!(crate::theme::theme_safe_mode().await?))
 }
 
 async fn h_list_custom_themes(_ctx: &Ctx, input: ListThemesInput) -> Result<Value, String> {
-    wzread_core::theme::list_custom_themes(input.dir).await
+    crate::theme::list_custom_themes(input.dir).await
 }
 
 async fn h_activate_theme_pack(_ctx: &Ctx, input: ActivateThemeInput) -> Result<Value, String> {
-    wzread_core::theme::activate_theme_pack(input.dir, input.folder).await
+    crate::theme::activate_theme_pack(input.dir, input.folder).await
 }
 
 async fn h_deactivate_theme_pack(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::theme::deactivate_theme_pack().await
+    crate::theme::deactivate_theme_pack().await
 }
 
 async fn h_import_theme_pack(_ctx: &Ctx, input: ImportThemeInput) -> Result<Value, String> {
-    wzread_core::theme::import_theme_pack(&input.dir, &input.folder, &input.data)
+    crate::theme::import_theme_pack(&input.dir, &input.folder, &input.data)
 }
 
 async fn h_get_log_dir(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(json!(wzread_core::commands::system::database::get_log_dir().await?))
+    Ok(json!(crate::commands::system::database::get_log_dir().await?))
 }
 
 async fn h_list_log_files(_ctx: &Ctx, input: ListLogFilesInput) -> Result<Value, String> {
     let directory = input.directory.unwrap_or_else(|| {
-        wzread_core::paths::log_dir()
+        crate::paths::log_dir()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default()
     });
     Ok(json!(
-        wzread_core::commands::system::database::list_log_files(directory).await?
+        crate::commands::system::database::list_log_files(directory).await?
     ))
 }
 
 async fn h_wipe_database_command(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
     Ok(json!(
-        wzread_core::commands::system::database::wipe_database_command().await?
+        crate::commands::system::database::wipe_database_command().await?
     ))
 }
 
 async fn h_sync_status(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::system::sync::sync_status(ctx.session.clone()).await
+    crate::commands::system::sync::sync_status(ctx.session.clone()).await
 }
 
 async fn h_sync_start_host(ctx: &Ctx, input: SyncStartHostInput) -> Result<Value, String> {
-    wzread_core::commands::system::sync::sync_start_host(ctx.session.clone(), input.port).await
+    crate::commands::system::sync::sync_start_host(ctx.session.clone(), input.port).await
 }
 
 async fn h_sync_stop_host(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::system::sync::sync_stop_host().await
+    crate::commands::system::sync::sync_stop_host().await
 }
 
 async fn h_sync_connect(ctx: &Ctx, input: SyncConnectInput) -> Result<Value, String> {
-    wzread_core::commands::system::sync::sync_connect(ctx.session.clone(), input.peer_address, input.code)
+    crate::commands::system::sync::sync_connect(ctx.session.clone(), input.peer_address, input.code)
         .await
 }
 
@@ -666,24 +666,24 @@ async fn h_web_set_access(_ctx: &Ctx, payload: Value) -> Result<Value, String> {
 }
 
 async fn h_web_start_pairing(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    crate::web::create_pairing()
+    crate::server::web::create_pairing()
 }
 
 async fn h_web_list_devices(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    crate::web::list_devices()
+    crate::server::web::list_devices()
 }
 
 async fn h_web_revoke_device(_ctx: &Ctx, input: WebRevokeDeviceInput) -> Result<Value, String> {
-    crate::web::revoke_device(input.id)?;
+    crate::server::web::revoke_device(input.id)?;
     Ok(json!({ "success": true }))
 }
 
 async fn h_media_server_status(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::extensions::media_server::media_server_status(ctx.pool()?).await
+    crate::commands::extensions::media_server::media_server_status(ctx.pool()?).await
 }
 
 async fn h_media_server_save(ctx: &Ctx, input: MediaServerSaveInput) -> Result<Value, String> {
-    wzread_core::commands::extensions::media_server::media_server_save(
+    crate::commands::extensions::media_server::media_server_save(
         ctx.pool()?,
         &input.provider,
         &input.jellyfin_url,
@@ -699,38 +699,38 @@ async fn h_media_server_install(ctx: &Ctx, payload: Value) -> Result<Value, Stri
         .unwrap_or_default()
         .to_string();
     let installed = tokio::task::spawn_blocking(move || {
-        wzread_core::commands::extensions::media_server::install_builtin(&pool, &extension_id)
+        crate::commands::extensions::media_server::install_builtin(&pool, &extension_id)
     })
     .await
     .map_err(|e| e.to_string())??;
-    wzread_core::extension::ExtensionHandler::invalidate().await;
+    crate::extension::ExtensionHandler::invalidate().await;
     Ok(installed)
 }
 
 async fn h_jellyfin_test(ctx: &Ctx, input: JellyfinTestInput) -> Result<Value, String> {
-    wzread_core::commands::extensions::media_server::jellyfin_test(ctx.pool()?, &input.url, &input.api_key).await
+    crate::commands::extensions::media_server::jellyfin_test(ctx.pool()?, &input.url, &input.api_key).await
 }
 
 async fn h_mangabaka_feed(_ctx: &Ctx, input: MangabakaFeedInput) -> Result<Value, String> {
-    wzread_core::sync::tracker::api::mangabaka_feed(&input.kind, &input.section, input.page, input.limit).await
+    crate::sync::tracker::api::mangabaka_feed(&input.kind, &input.section, input.page, input.limit).await
 }
 
 async fn h_mangabaka_search(_ctx: &Ctx, input: MangabakaSearchInput) -> Result<Value, String> {
-    wzread_core::sync::tracker::api::mangabaka_search(&input.query, &input.kind, input.page, input.limit).await
+    crate::sync::tracker::api::mangabaka_search(&input.query, &input.kind, input.page, input.limit).await
 }
 
 async fn h_accounts_list(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_list()?)
+    Ok(crate::commands::accounts::accounts_list()?)
 }
 
 async fn h_accounts_local(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    actix_web::rt::task::spawn_blocking(wzread_core::accounts::local_session)
+    actix_web::rt::task::spawn_blocking(crate::accounts::local_session)
         .await
         .map_err(|e| e.to_string())?
 }
 
 async fn h_accounts_create(ctx: &Ctx, input: CreateAccountInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_create(
+    Ok(crate::commands::accounts::accounts_create(
         &input.name,
         &input.password,
         &input.avatar,
@@ -739,7 +739,7 @@ async fn h_accounts_create(ctx: &Ctx, input: CreateAccountInput) -> Result<Value
 }
 
 async fn h_accounts_unlock(ctx: &Ctx, input: UnlockInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_unlock(
+    Ok(crate::commands::accounts::accounts_unlock(
         input.id,
         &input.password,
         ctx.device_id,
@@ -747,15 +747,15 @@ async fn h_accounts_unlock(ctx: &Ctx, input: UnlockInput) -> Result<Value, Strin
 }
 
 async fn h_accounts_lock(_ctx: &Ctx, input: SessionInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_lock(&input.session)?)
+    Ok(crate::commands::accounts::accounts_lock(&input.session)?)
 }
 
 async fn h_accounts_logout(_ctx: &Ctx, input: LogoutInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_logout(input.session.as_deref())?)
+    Ok(crate::commands::accounts::accounts_logout(input.session.as_deref())?)
 }
 
 async fn h_accounts_set_profile(_ctx: &Ctx, input: PasswordSessionInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_set_profile(
+    Ok(crate::commands::accounts::accounts_set_profile(
         &input.session,
         &input.password,
         &input.profile,
@@ -763,14 +763,14 @@ async fn h_accounts_set_profile(_ctx: &Ctx, input: PasswordSessionInput) -> Resu
 }
 
 async fn h_accounts_get_profile(_ctx: &Ctx, input: PasswordSessionInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_get_profile(
+    Ok(crate::commands::accounts::accounts_get_profile(
         &input.session,
         &input.password,
     )?)
 }
 
 async fn h_accounts_delete(_ctx: &Ctx, input: PasswordSessionInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::accounts_delete(
+    Ok(crate::commands::accounts::accounts_delete(
         &input.session,
         &input.password,
     )?)
@@ -778,12 +778,12 @@ async fn h_accounts_delete(_ctx: &Ctx, input: PasswordSessionInput) -> Result<Va
 
 async fn h_accounts_session_valid(_ctx: &Ctx, input: SessionInput) -> Result<Value, String> {
     Ok(json!(
-        wzread_core::accounts::session_account_id(&input.session).is_some()
+        crate::accounts::session_account_id(&input.session).is_some()
     ))
 }
 
 async fn h_install_paperback_source(ctx: &Ctx, input: PaperbackInput) -> Result<Value, String> {
-    wzread_core::commands::extension::install_paperback_source_command(
+    crate::commands::extension::install_paperback_source_command(
         ctx.session.clone(),
         input.registry_url,
         input.source_id,
@@ -793,11 +793,11 @@ async fn h_install_paperback_source(ctx: &Ctx, input: PaperbackInput) -> Result<
 }
 
 async fn h_legacy_data_status(_ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::legacy_data_status()?)
+    Ok(crate::commands::accounts::legacy_data_status()?)
 }
 
 async fn h_legacy_data_import(_ctx: &Ctx, input: SessionInput) -> Result<Value, String> {
-    Ok(wzread_core::commands::accounts::legacy_data_import(&input.session)?)
+    Ok(crate::commands::accounts::legacy_data_import(&input.session)?)
 }
 
 async fn h_cloudflare_store_cookies(_ctx: &Ctx, input: CloudflareCookiesInput) -> Result<Value, String> {
@@ -816,7 +816,7 @@ async fn h_search_start(ctx: &Ctx, input: SearchStartInput) -> Result<Value, Str
         account_id: ctx.account_id(),
         pool: ctx.pool()?.clone(),
     };
-    let search_id = crate::search::run(
+    let search_id = crate::server::search::run(
         &ctx.bus,
         &account,
         conn_id,
@@ -837,7 +837,7 @@ async fn h_search_cancel(ctx: &Ctx, payload: Value) -> Result<Value, String> {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string();
-    crate::search::cancel(&search_id, conn_id);
+    crate::server::search::cancel(&search_id, conn_id);
     Ok(json!({ "cancelled": true }))
 }
 
@@ -846,12 +846,12 @@ async fn h_media_play(ctx: &Ctx, input: MediaPlayInput) -> Result<Value, String>
     let pool = ctx.pool()?.clone();
     let bus = ctx.bus.clone();
     let device = ctx.device_id;
-    let handler = wzread_core::extension::ExtensionHandler::new(String::new(), pool, bus);
+    let handler = crate::extension::ExtensionHandler::new(String::new(), pool, bus);
     let streams = handler
         .get_episode_streams(&input.extension_id, &input.id, &input.chapter)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(crate::media::create_session(account_id, device, &streams.streams))
+    Ok(crate::server::media::create_session(account_id, device, &streams.streams))
 }
 
 async fn h_extension_download(ctx: &Ctx, payload: Value) -> Result<Value, String> {
@@ -874,7 +874,7 @@ async fn h_extension_download(ctx: &Ctx, payload: Value) -> Result<Value, String
         .get("source_name")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    wzread_core::commands::extension::download_extension_with(
+    crate::commands::extension::download_extension_with(
         &pool,
         &bus,
         extension_id,
@@ -885,7 +885,7 @@ async fn h_extension_download(ctx: &Ctx, payload: Value) -> Result<Value, String
 }
 
 async fn h_extension_download_status(ctx: &Ctx, input: DownloadStatusInput) -> Result<Value, String> {
-    let handler = wzread_core::extension::ExtensionHandler::new(
+    let handler = crate::extension::ExtensionHandler::new(
         String::new(),
         ctx.pool()?.clone(),
         ctx.bus.clone(),
@@ -910,7 +910,7 @@ async fn h_extension_download_status(ctx: &Ctx, input: DownloadStatusInput) -> R
 
 async fn h_extension_browse(ctx: &Ctx, input: BrowseInput) -> Result<Value, String> {
     let pool = ctx.pool()?;
-    wzread_core::commands::events::extension_event::browse_with(
+    crate::commands::events::extension_event::browse_with(
         pool,
         &ctx.bus,
         input.extension_id,
@@ -923,10 +923,10 @@ async fn h_extension_browse(ctx: &Ctx, input: BrowseInput) -> Result<Value, Stri
 
 async fn h_chapter_download(ctx: &Ctx, payload: Value) -> Result<Value, String> {
     let inner = payload.get("input").cloned().unwrap_or(payload);
-    let input: wzread_core::models::DownloadChapterInput =
+    let input: crate::models::DownloadChapterInput =
         serde_json::from_value(inner).map_err(|message| format!("Invalid chapter input: {}", message))?;
     let pool = ctx.pool()?;
-    wzread_core::commands::chapter::download_chapter_with(pool, &ctx.bus, input).await
+    crate::commands::chapter::download_chapter_with(pool, &ctx.bus, input).await
 }
 
 async fn h_chapter_downloads(ctx: &Ctx, payload: Value) -> Result<Value, String> {
@@ -936,7 +936,7 @@ async fn h_chapter_downloads(ctx: &Ctx, payload: Value) -> Result<Value, String>
         .or_else(|| payload.get("title").and_then(|v| v.as_str()))
         .unwrap_or_default()
         .to_string();
-    Ok(wzread_core::commands::events::chapters_event::chapter_downloads_value(
+    Ok(crate::commands::events::chapters_event::chapter_downloads_value(
         ctx.pool()?,
         &comic_title,
     ))
@@ -945,9 +945,9 @@ async fn h_chapter_downloads(ctx: &Ctx, payload: Value) -> Result<Value, String>
 async fn h_reading_history(ctx: &Ctx, payload: Value) -> Result<Value, String> {
     if let Some(operation) = payload.get("operation").and_then(|v| v.as_str()) {
         let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-        wzread_core::commands::events::history_event::dispatch(operation, &inner, ctx.pool()?, &ctx.bus).await
+        crate::commands::events::history_event::dispatch(operation, &inner, ctx.pool()?, &ctx.bus).await
     } else {
-        wzread_core::commands::events::history_event::reading_history_with(ctx.pool()?, &payload)
+        crate::commands::events::history_event::reading_history_with(ctx.pool()?, &payload)
     }
 }
 
@@ -984,29 +984,29 @@ async fn h_invoke(ctx: &Ctx, payload: Value) -> Result<Value, String> {
 }
 
 async fn h_updates_latest(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    wzread_core::commands::events::comics_event::latest_updates_value(ctx.pool()?).await
+    crate::commands::events::comics_event::latest_updates_value(ctx.pool()?).await
 }
 
 async fn h_tracked_comics(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
     let conn = DbConn::get(ctx.pool()?).map_err(|e| e.to_string())?;
-    Ok(wzread_core::commands::events::settings_event::tracked_comics_value(&conn)?)
+    Ok(crate::commands::events::settings_event::tracked_comics_value(&conn)?)
 }
 
 async fn h_settings_get(ctx: &Ctx, payload: Value) -> Result<Value, String> {
-    crate::ws::read_setting(Some(ctx.pool()?), &payload, ctx.is_host).await
+    crate::server::ws::read_setting(Some(ctx.pool()?), &payload, ctx.is_host).await
 }
 
 async fn h_settings_set(ctx: &Ctx, payload: Value) -> Result<Value, String> {
-    crate::ws::write_setting(Some(ctx.pool()?), &payload, ctx.is_host).await?;
+    crate::server::ws::write_setting(Some(ctx.pool()?), &payload, ctx.is_host).await?;
     Ok(json!({ "success": true }))
 }
 
 async fn h_subscribe(_ctx: &Ctx, payload: Value) -> Result<Value, String> {
-    wzread_core::commands::events::subscribe(&payload).await
+    crate::commands::events::subscribe(&payload).await
 }
 
 async fn h_purge_extensions(ctx: &Ctx, _payload: Value) -> Result<Value, String> {
-    let removed = wzread_core::commands::events::extension_event::purge_extension_cache(ctx.pool()?).await?;
+    let removed = crate::commands::events::extension_event::purge_extension_cache(ctx.pool()?).await?;
     Ok(json!({ "removed": removed }))
 }
 
@@ -1022,11 +1022,11 @@ pub async fn web_status_value() -> Result<Value, String> {
             "url": Value::Null,
         }));
     }
-    let enabled = wzread_core::accounts::system::get_host_setting_bool("web_access_enabled");
-    let configured_port = wzread_core::accounts::system::get_host_setting_u16("web_port")
-        .unwrap_or(crate::web::DEFAULT_WEB_PORT);
-    let running_port = crate::web::running_port();
-    let ip = crate::auth::primary_lan_ip()
+    let enabled = crate::accounts::system::get_host_setting_bool("web_access_enabled");
+    let configured_port = crate::accounts::system::get_host_setting_u16("web_port")
+        .unwrap_or(crate::server::web::DEFAULT_WEB_PORT);
+    let running_port = crate::server::web::running_port();
+    let ip = crate::server::auth::primary_lan_ip()
         .map(|ip| ip.to_string())
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let effective_port = running_port.unwrap_or(configured_port);
@@ -1055,16 +1055,16 @@ async fn web_set_access_value(args: &Value) -> Result<Value, String> {
             Value::String(s) => s.trim().parse::<u16>().ok(),
             _ => None,
         })
-        .unwrap_or(crate::web::DEFAULT_WEB_PORT);
+        .unwrap_or(crate::server::web::DEFAULT_WEB_PORT);
 
-    wzread_core::accounts::system::set_host_setting("web_access_enabled", &json!(enabled))?;
-    wzread_core::accounts::system::set_host_setting("web_port", &json!(port))?;
+    crate::accounts::system::set_host_setting("web_access_enabled", &json!(enabled))?;
+    crate::accounts::system::set_host_setting("web_port", &json!(port))?;
     if enabled {
-        wzread_core::accounts::system::set_host_setting("allow_unchecked_extension_sites", &json!(false))?;
-        wzread_core::commands::settings::apply_extension_site_policy();
+        crate::accounts::system::set_host_setting("allow_unchecked_extension_sites", &json!(false))?;
+        crate::commands::settings::apply_extension_site_policy();
     }
 
-    crate::web::apply(enabled, port)?;
+    crate::server::web::apply(enabled, port)?;
     web_status_value().await
 }
 
@@ -1078,7 +1078,7 @@ pub async fn call_session(
     let account = session
         .as_deref()
         .filter(|token| !token.is_empty())
-        .and_then(wzread_core::accounts::context_for_session);
+        .and_then(crate::accounts::context_for_session);
     let account_id = account.as_ref().map(|account| account.account_id).unwrap_or(0);
     let ctx = Ctx {
         conn_id: None,
@@ -1088,7 +1088,7 @@ pub async fn call_session(
         account,
         bus,
     };
-    wzread_core::context::CURRENT_ACCOUNT
+    crate::context::CURRENT_ACCOUNT
         .scope(account_id, async move {
             if let Some(ops) = operations {
                 let mut results = Vec::new();

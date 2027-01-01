@@ -1,28 +1,37 @@
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
-static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
-static STORAGE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static APP_DATA_DIR: OnceLock<RwLock<PathBuf>> = OnceLock::new();
+static STORAGE_DIR: OnceLock<RwLock<PathBuf>> = OnceLock::new();
 
 pub fn set_app_data_dir(dir: PathBuf) {
-    let _ = APP_DATA_DIR.set(dir);
+    let cell = APP_DATA_DIR.get_or_init(|| RwLock::new(dir.clone()));
+    if let Ok(mut current) = cell.write() {
+        *current = dir;
+    }
 }
 
 pub fn set_storage_dir(dir: PathBuf) {
-    let _ = STORAGE_DIR.set(dir);
+    let cell = STORAGE_DIR.get_or_init(|| RwLock::new(dir.clone()));
+    if let Ok(mut current) = cell.write() {
+        *current = dir;
+    }
 }
 
 pub fn app_data_dir() -> Option<PathBuf> {
     APP_DATA_DIR
         .get()
-        .cloned()
+        .and_then(|cell| cell.read().ok().map(|dir| dir.clone()))
         .or_else(|| dirs::data_local_dir().map(|base| base.join(app_folder())))
 }
 
 fn storage_dir_from_config() -> Option<PathBuf> {
-    if let Some(dir) = STORAGE_DIR.get() {
-        return Some(dir.clone());
+    if let Some(dir) = STORAGE_DIR
+        .get()
+        .and_then(|cell| cell.read().ok().map(|dir| dir.clone()))
+    {
+        return Some(dir);
     }
     let app_data = app_data_dir()?;
     let pointer = app_data.join("storage.json");
@@ -30,7 +39,7 @@ fn storage_dir_from_config() -> Option<PathBuf> {
     let value: Value = serde_json::from_str(&content).ok()?;
     let path = value.get("storage_dir")?.as_str()?.to_string();
     let dir = PathBuf::from(path);
-    let _ = STORAGE_DIR.set(dir.clone());
+    set_storage_dir(dir.clone());
     Some(dir)
 }
 

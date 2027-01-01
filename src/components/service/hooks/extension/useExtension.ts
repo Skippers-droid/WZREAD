@@ -1,5 +1,6 @@
 import { invokeEvent } from '../events/useAppEvents';
-import { socket, socketRequest } from '~/api/socket';
+import { isSocketTransportError, socket } from '~/api/socket';
+import { isAndroidPlatform } from '~/api/runtime';
 import type { ChapterImagesResult, NovelChapterContent } from '~/components/types/api';
 
 export interface DownloadExtensionResponse {
@@ -117,17 +118,23 @@ export function browseExtensions(
   page?: number,
   kind?: string,
 ): Promise<any> {
-  return socketRequest<any>(
-    'extension.browse',
-    {
-      extension_id,
-      query_type: query_type ?? null,
-      query: query ?? null,
-      page: page ?? 1,
-      kind: kind ?? null,
-    },
-    120000,
-  );
+  const payload = {
+    extension_id,
+    query_type: query_type ?? null,
+    query: query ?? null,
+    page: page ?? 1,
+    kind: kind ?? null,
+  };
+  if (isAndroidPlatform()) {
+    return invokeEvent<any>('extension.browse', payload);
+  }
+  return socket
+    .request<any>('extension.browse', payload, 120000)
+    .then((result) => result ?? invokeEvent<any>('extension.browse', payload))
+    .catch((error) => {
+      if (isSocketTransportError(error)) return invokeEvent<any>('extension.browse', payload);
+      throw error;
+    });
 }
 
 export function fetchExtensionPagination(
@@ -202,44 +209,39 @@ export function fetchChapterData(
   });
 }
 
-export function downloadExtension(
+export async function downloadExtension(
   extension_id: string,
   source_id?: string | number,
   source_name?: string,
 ): Promise<DownloadExtensionResponse> {
-  return socket
-    .request<DownloadExtensionResponse>(
-      'extension.download',
-      {
-        extension_id,
-        source_id: source_id ?? null,
-        source_name: source_name ?? null,
-      },
-      300000,
-    )
-    .then(
-      (result) =>
-        result ??
-        invokeEvent<DownloadExtensionResponse>(
-          'download_extension',
-          {
-            extension_id,
-            source_id,
-            source_name,
-          },
-          300000,
-        ),
-    );
+  const payload = {
+    extension_id,
+    source_id: source_id ?? null,
+    source_name: source_name ?? null,
+  };
+  if (isAndroidPlatform()) {
+    return invokeEvent<DownloadExtensionResponse>('download_extension', payload, 300000);
+  }
+  try {
+    const result = await socket.request<DownloadExtensionResponse>('extension.download', payload, 300000);
+    if (result) return result;
+  } catch (error) {
+    if (!isSocketTransportError(error)) throw error;
+  }
+  return invokeEvent<DownloadExtensionResponse>('download_extension', payload, 300000);
 }
 
-export function fetchExtensionDownloadStatus(
+export async function fetchExtensionDownloadStatus(
   worker_id: string,
 ): Promise<ExtensionDownloadStatus> {
-  return socket
-    .request<ExtensionDownloadStatus>('extension.download.status', { worker_id })
-    .then(
-      (result) =>
-        result ??
-        invokeEvent<ExtensionDownloadStatus>('get_extension_download_status', { worker_id }),
-    );
+  if (isAndroidPlatform()) {
+    return invokeEvent<ExtensionDownloadStatus>('get_extension_download_status', { worker_id });
+  }
+  try {
+    const result = await socket.request<ExtensionDownloadStatus>('extension.download.status', { worker_id });
+    if (result) return result;
+  } catch (error) {
+    if (!isSocketTransportError(error)) throw error;
+  }
+  return invokeEvent<ExtensionDownloadStatus>('get_extension_download_status', { worker_id });
 }

@@ -43,6 +43,14 @@ interface DetailsInfoProps {
   description?: string;
   cover?: string;
   chapters?: any[];
+  firstChapter?: any;
+  chapterPage: number;
+  chapterPerPage: number;
+  chapterTotal: number;
+  hasMoreChapters: boolean;
+  onChapterPageChange: (page: number) => void;
+  sortOrder: 'newest' | 'oldest';
+  onSortOrderChange: (order: 'newest' | 'oldest') => void;
   extensionId?: string;
   id?: string;
   comicId?: number;
@@ -65,6 +73,14 @@ export function DetailsInfo({
   description, 
   cover, 
   chapters = [], 
+  firstChapter,
+  chapterPage,
+  chapterPerPage,
+  chapterTotal,
+  hasMoreChapters,
+  onChapterPageChange,
+  sortOrder,
+  onSortOrderChange,
   extensionId,
   id,
   comicId,
@@ -93,7 +109,6 @@ export function DetailsInfo({
     WebkitBackdropFilter: 'blur(16px) saturate(150%)',
   };
   const [showFullDescription, setShowFullDescription] = useState(false);
-  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [contextMenu, setContextMenu] = useState<{
     mouseX: number;
     mouseY: number;
@@ -212,6 +227,8 @@ export function DetailsInfo({
     queryKey: ['downloadedChapters', title],
     queryFn: () => fetchDownloadedChapters(title),
     enabled: !!title,
+    retry: false,
+    staleTime: 30_000,
   });
 
   const isChapterDownloaded = (chapter: any) => {
@@ -245,18 +262,11 @@ export function DetailsInfo({
     onAddToLibrary?.(tag);
   };
 
-  const sortedChapters = [...chapters].sort((a, b) => {
-    const dateA = a.date ? new Date(a.date).getTime() : 0;
-    const dateB = b.date ? new Date(b.date).getTime() : 0;
-    if (sortOrder === 'newest') {
-      return dateB - dateA || (b.number || 0) - (a.number || 0);
-    } else {
-      return dateA - dateB || (a.number || 0) - (b.number || 0);
-    }
-  });
+  // The backend returns this page already sorted using the selected order.
+  const sortedChapters = chapters;
 
   const toggleSort = () => {
-    setSortOrder(sortOrder === 'newest' ? 'oldest' : 'newest');
+    onSortOrderChange(sortOrder === 'newest' ? 'oldest' : 'newest');
   };
 
   const toggleDescription = () => {
@@ -268,6 +278,7 @@ export function DetailsInfo({
     : (description ?? '');
 
   const getFirstChapter = () => {
+    if (firstChapter) return firstChapter;
     if (!chapters || chapters.length === 0) return null;
     return chapters
       .filter((c: any) => !c.is_locked)
@@ -413,7 +424,7 @@ export function DetailsInfo({
                 <Tooltip title="Read first" enterTouchDelay={300} leaveTouchDelay={1500}>
                   <IconButton
                     onClick={handleReadFirst}
-                    disabled={!(chapters && chapters.length > 0)}
+                    disabled={!(firstChapter || (chapters && chapters.length > 0))}
                     aria-label="Read first"
                     sx={{ ...mobileActionSx, color: 'text.primary' }}
                   >
@@ -475,7 +486,7 @@ export function DetailsInfo({
             <DetailsCover
               cover={cover}
               title={title}
-              chapters={chapters}
+              chapters={firstChapter ? [firstChapter] : chapters}
               isInLibrary={isInLibrary}
               isSaving={isSaving}
               isTracking={isTracking}
@@ -507,6 +518,11 @@ export function DetailsInfo({
           <DetailsChapters
             chapters={chapters}
             sortedChapters={sortedChapters}
+            totalChapters={chapterTotal}
+            chapterPage={chapterPage}
+            chapterPerPage={chapterPerPage}
+            hasMoreChapters={hasMoreChapters}
+            onChapterPageChange={onChapterPageChange}
             extensionId={extensionId}
             id={id}
             comicId={comicId}

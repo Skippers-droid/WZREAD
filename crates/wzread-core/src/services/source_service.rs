@@ -12,6 +12,9 @@ fn native_extension_id(extension_id: &str) -> String {
         "compat:",
         "aniyomi:",
         "apk:",
+        "lnreader:",
+        "aidoku:",
+        "paperback:",
     ] {
         if trimmed
             .get(..prefix.len())
@@ -178,7 +181,7 @@ impl SourceService {
             SELECT le.*
             FROM loaded_extension le
             JOIN source s ON le.source_id = s.id
-            WHERE (le.is_active = 1 OR le.download_status = 'completed') AND s.is_active = 1
+            WHERE le.is_active = 1 AND s.is_active = 1
             "#,
         )?;
 
@@ -286,13 +289,20 @@ impl SourceService {
     ) -> Result<()> {
         let bare = native_extension_id(extension_id);
         conn.conn().execute(
-            "UPDATE loaded_extension SET is_active = ? WHERE extension_id IN (?, ?, ?, ?)",
+            "UPDATE loaded_extension SET is_active = ? WHERE extension_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 if is_active { 1 } else { 0 },
                 extension_id,
                 bare,
                 format!("compat:{}", bare),
-                format!("tachiyomi:{}", bare)
+                format!("tachiyomi:{}", bare),
+                format!("mihon:{}", bare),
+                format!("ireader:{}", bare),
+                format!("aniyomi:{}", bare),
+                format!("apk:{}", bare),
+                format!("lnreader:{}", bare),
+                format!("aidoku:{}", bare),
+                format!("paperback:{}", bare)
             ],
         )?;
 
@@ -302,12 +312,19 @@ impl SourceService {
     pub fn uninstall_extension(conn: &mut DbConn, extension_id: &str) -> Result<()> {
         let bare = native_extension_id(extension_id);
         conn.conn().execute(
-            "DELETE FROM loaded_extension WHERE extension_id IN (?, ?, ?, ?)",
+            "DELETE FROM loaded_extension WHERE extension_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             rusqlite::params![
                 extension_id,
                 bare,
                 format!("compat:{}", bare),
-                format!("tachiyomi:{}", bare)
+                format!("tachiyomi:{}", bare),
+                format!("mihon:{}", bare),
+                format!("ireader:{}", bare),
+                format!("aniyomi:{}", bare),
+                format!("apk:{}", bare),
+                format!("lnreader:{}", bare),
+                format!("aidoku:{}", bare),
+                format!("paperback:{}", bare)
             ],
         )?;
 

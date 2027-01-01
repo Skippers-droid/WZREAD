@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use wzread_core::accounts::AccountContext;
-use wzread_core::db::DbConn;
-use wzread_core::extension::bus::ExtensionBus;
-use wzread_core::extension::ExtensionHandler;
-use wzread_core::services::SourceService;
+use crate::accounts::AccountContext;
+use crate::db::DbConn;
+use crate::extension::bus::ExtensionBus;
+use crate::extension::ExtensionHandler;
+use crate::services::SourceService;
 
 use super::hub;
 use super::protocol::ServerFrame;

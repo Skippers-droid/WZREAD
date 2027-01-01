@@ -301,7 +301,7 @@ pub async fn download_package(url: &str) -> Result<Vec<u8>> {
 }
 
 pub fn load_installed(dir: &Path, id: &str) -> Result<LoadedPackage> {
-    let safe = crate::runtime::aidoku::sanitize_source_id(id);
+    let safe = crate::compat::aidoku::sanitize_source_id(id);
     let root = dir.join(safe);
     let manifest_bytes = std::fs::read(root.join("source.json"))
         .with_context(|| format!("Aidoku source '{}' is not installed", id))?;

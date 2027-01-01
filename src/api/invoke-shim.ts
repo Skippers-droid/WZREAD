@@ -1,4 +1,4 @@
-import { socket } from './socket';
+import { isSocketTransportError, socket } from './socket';
 import { isAndroidPlatform, isTauriRuntime, rawTauriInvoke } from './runtime';
 import { getStoredAccount } from './account';
 
@@ -34,8 +34,15 @@ export async function invoke<T = any>(command: string, args?: Record<string, any
     if (isAndroidPlatform()) {
       return rawTauriInvoke<T>('events', withSession(payload));
     }
-    const result = await socket.request<T>('events', payload, 120000);
-    return (result ?? null) as T;
+    try {
+      const result = await socket.request<T>('events', payload, 120000);
+      return (result ?? null) as T;
+    } catch (error) {
+      if (isTauriRuntime() && isSocketTransportError(error)) {
+        return rawTauriInvoke<T>('events', withSession(payload));
+      }
+      throw error;
+    }
   }
 
   if (isAndroidPlatform()) {
