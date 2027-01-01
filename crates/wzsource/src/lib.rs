@@ -1,3 +1,7 @@
+pub mod compat {
+    pub use wzcompat::*;
+}
+
 pub mod bridge;
 pub mod bus;
 pub mod cache;

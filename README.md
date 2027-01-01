@@ -4,6 +4,10 @@ An open-source, cross-platform application for reading comics, manga, and novels
 
 Built with **Tauri, Rust, and React**, WZRead is designed to be fast, lightweight, and easy to use. It supports multiple extension formats, including **Aidoku, Paperback, CJS, and Tachiyomi**, giving you the flexibility to connect to different content sources.
 
+## Compatibility runtime prototype
+
+WZRead also includes an opt-in `wzcompat` runtime for bounded DEX/APK and Java/JAR execution without a JVM process. See the [compatibility runtime guide](docs/wzcompat-runtime.md) for supported subsets, security limits, tests, and replication steps. The existing Suwayomi bridge remains the fallback for unsupported extensions.
+
 ## Features
 
 ### Global Features
