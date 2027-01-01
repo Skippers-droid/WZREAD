@@ -44,6 +44,7 @@ struct EntryPoint {
 
 pub struct CompatRuntime {
     packages: Mutex<HashMap<String, Arc<Package>>>,
+    package_paths: Mutex<HashMap<String, std::path::PathBuf>>,
     last_used: Mutex<HashMap<String, Instant>>,
     limits: VmLimits,
 }
@@ -58,6 +59,7 @@ impl CompatRuntime {
     pub fn new() -> Self {
         Self {
             packages: Mutex::new(HashMap::new()),
+            package_paths: Mutex::new(HashMap::new()),
             last_used: Mutex::new(HashMap::new()),
             limits: VmLimits::mobile(),
         }
@@ -84,8 +86,12 @@ impl CompatRuntime {
     }
 
     pub fn register_path(&self, id: &str, path: &Path) -> SourceResult<()> {
+        let id = normalize_id(id);
         let package = Package::load(path).map_err(|error| SourceError::Other(error.to_string()))?;
-        self.register_package(id, package)
+        if let Ok(mut paths) = self.package_paths.lock() {
+            paths.insert(id.clone(), path.to_path_buf());
+        }
+        self.register_package(&id, package)
     }
 
     pub fn unregister(&self, id: &str) -> bool {
@@ -95,6 +101,9 @@ impl CompatRuntime {
             .lock()
             .map(|mut packages| packages.remove(&id).is_some())
             .unwrap_or(false);
+        if let Ok(mut paths) = self.package_paths.lock() {
+            paths.remove(&id);
+        }
         if let Ok(mut used) = self.last_used.lock() {
             used.remove(&id);
         }
@@ -135,20 +144,38 @@ impl CompatRuntime {
 
     fn package_for(&self, src: &SourceId) -> SourceResult<Arc<Package>> {
         let native = normalize_id(&src.0);
-        let packages = self
-            .packages
+        {
+            let packages = self
+                .packages
+                .lock()
+                .map_err(|_| SourceError::Other("Compatibility package lock poisoned".into()))?;
+            if let Some(package) = packages.get(&native).or_else(|| packages.get(&src.0)) {
+                return Ok(package.clone());
+            }
+        }
+        // Package was unloaded from memory - try to reload from the stored path
+        let path = self
+            .package_paths
             .lock()
-            .map_err(|_| SourceError::Other("Compatibility package lock poisoned".into()))?;
-        packages
+            .map_err(|_| SourceError::Other("Compatibility package lock poisoned".into()))?
             .get(&native)
-            .or_else(|| packages.get(&src.0))
-            .cloned()
-            .ok_or_else(|| {
-                SourceError::Other(format!(
-                    "Compatibility package '{}' is not installed",
-                    src.native_id()
-                ))
-            })
+            .cloned();
+        if let Some(path) = path {
+            if path.exists() {
+                let package = Package::load(&path)
+                    .map_err(|error| SourceError::Other(error.to_string()))?;
+                let package = Arc::new(package);
+                if let Ok(mut packages) = self.packages.lock() {
+                    packages.insert(native.clone(), package.clone());
+                }
+                self.touch(&native);
+                return Ok(package);
+            }
+        }
+        Err(SourceError::Other(format!(
+            "Compatibility package '{}' is not installed",
+            src.native_id()
+        )))
     }
 
     fn touch(&self, id: &str) {
