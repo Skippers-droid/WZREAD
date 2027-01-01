@@ -202,12 +202,12 @@ fn native_functions(context: &rquickjs::Context) {
             let _ = ctx.globals().set("__wz_state_set", func);
         }
         if let Ok(func) = Function::new(ctx.clone(), |key: String| -> String {
-            crate::runtime::paperback::secure_get(&key).unwrap_or_default()
+            secure_get(&key).unwrap_or_default()
         }) {
             let _ = ctx.globals().set("__wz_secure_get", func);
         }
         if let Ok(func) = Function::new(ctx.clone(), |key: String, value: String| {
-            crate::runtime::paperback::secure_set(&key, &value)
+            secure_set(&key, &value)
         }) {
             let _ = ctx.globals().set("__wz_secure_set", func);
         }
