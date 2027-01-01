@@ -184,30 +184,10 @@ impl CompatRuntime {
         }
     }
 
-    fn unload_idle(&self, max_idle: Duration) -> usize {
-        let cutoff = Instant::now()
-            .checked_sub(max_idle)
-            .unwrap_or_else(Instant::now);
-        let stale = self
-            .last_used
-            .lock()
-            .map(|used| {
-                used.iter()
-                    .filter(|(_, at)| **at < cutoff)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut removed = 0;
-        if let Ok(mut packages) = self.packages.lock() {
-            for id in stale {
-                removed += usize::from(packages.remove(&id).is_some());
-            }
-        }
-        if let Ok(mut used) = self.last_used.lock() {
-            used.retain(|_, at| *at >= cutoff);
-        }
-        removed
+    fn unload_idle(&self, _max_idle: Duration) -> usize {
+        // Compat packages are small (parsed DEX/JAR in memory) and unloading them
+        // causes "package not installed" errors on next use. Keep them loaded.
+        0
     }
 
     fn run_operation(
@@ -231,23 +211,34 @@ impl CompatRuntime {
         if create_entries.is_empty() {
             let names = operation_names(operation);
             let candidates = entries(&package, &names)?;
+            tracing::debug!(
+                "No createSources found, trying direct Generated class. Candidates: {:?}",
+                candidates.iter().map(|c| format!("{}.{}", c.class_name, c.name)).collect::<Vec<_>>()
+            );
             for candidate in candidates {
                 // Only consider non-static methods on Generated/Extension classes
                 if candidate.is_static {
+                    tracing::debug!("Skipping static method {}.{}", candidate.class_name, candidate.name);
                     continue;
                 }
                 if !candidate.class_name.contains("Generated")
                     && !candidate.class_name.contains("Extension")
                 {
+                    tracing::debug!("Skipping non-Generated class {}.{}", candidate.class_name, candidate.name);
                     continue;
                 }
                 let Some(args) = arguments_for(&candidate, operation, &input) else {
+                    tracing::debug!("arguments_for returned None for {}.{} params: {:?}", candidate.class_name, candidate.name, candidate.parameter_types);
                     continue;
                 };
                 let receiver = Some(Value::object(&candidate.class_name));
+                tracing::debug!("Trying {}.{} with args {:?}", candidate.class_name, candidate.name, args);
                 match self.execute_entry(&package, &candidate, receiver, args, &host) {
                     Ok(value) => return Ok(value),
-                    Err(error) => last_error = Some(error),
+                    Err(error) => {
+                        tracing::debug!("Failed {}.{}: {}", candidate.class_name, candidate.name, error);
+                        last_error = Some(error);
+                    }
                 }
             }
             if last_error.is_some() {
@@ -579,41 +570,6 @@ fn entries(package: &Package, names: &[&str]) -> SourceResult<Vec<EntryPoint>> {
         }
     });
     Ok(result)
-}
-
-fn parse_parameters(descriptor: &str) -> Vec<String> {
-    let Some(close) = descriptor.find(')') else {
-        return Vec::new();
-    };
-    if !descriptor.starts_with('(') {
-        return Vec::new();
-    }
-    let mut result = Vec::new();
-    let mut rest = &descriptor[1..close];
-    while !rest.is_empty() {
-        let length = if rest.starts_with('L') {
-            rest.find(';').map(|index| index + 1).unwrap_or(rest.len())
-        } else if rest.starts_with('[') {
-            let mut length = 1;
-            while rest.as_bytes().get(length) == Some(&b'[') {
-                length += 1;
-            }
-            if rest.as_bytes().get(length) == Some(&b'L') {
-                length += rest[length..]
-                    .find(';')
-                    .map(|index| index + 1)
-                    .unwrap_or(rest.len() - length);
-            } else {
-                length += 1;
-            }
-            length.min(rest.len())
-        } else {
-            1
-        };
-        result.push(rest[..length].to_string());
-        rest = &rest[length..];
-    }
-    result
 }
 
 fn operation_names(operation: Operation) -> &'static [&'static str] {
