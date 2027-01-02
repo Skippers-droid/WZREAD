@@ -144,7 +144,15 @@ jobs:
 
           mkdir -p dist
           cp "$APK" dist/WZRead-android.apk
+          echo "APK_PATH=$APK" >> $GITHUB_ENV
           echo "Android APK ready: dist/WZRead-android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WZRead-android-apk
+          path: dist/WZRead-android.apk
+          if-no-files-found: error
 
       - name: Build Linux DEB
         run: |
@@ -184,9 +192,9 @@ jobs:
 
           echo "Both Android APK and Linux DEB are ready."
 
-      - name: Upload artifacts
+      - name: Upload Linux DEB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: wzread-android-apk-linux-deb
-          path: dist/*
+          name: WZRead-linux-deb
+          path: dist/*.deb
           if-no-files-found: error
