@@ -110,8 +110,8 @@ enum JsCommand {
 
 struct ContextEntry {
     at: Instant,
-    runtime: rquickjs::Runtime,
-    context: rquickjs::Context,
+    runtime: crate::js_engine::Runtime,
+    context: crate::js_engine::Context,
 }
 
 fn js_worker() -> &'static std::sync::mpsc::Sender<JsCommand> {
@@ -156,8 +156,8 @@ fn js_worker() -> &'static std::sync::mpsc::Sender<JsCommand> {
     })
 }
 
-fn native_functions(context: &rquickjs::Context) {
-    use rquickjs::Function;
+fn native_functions(context: &crate::js_engine::Context) {
+    use crate::js_engine::Function;
     let _ = context.with(|ctx| {
         let native_request = Function::new(
             ctx.clone(),
@@ -316,12 +316,12 @@ fn load_context(
     bootstrap: &str,
 ) -> Result<(), String> {
     contexts.remove(source_id);
-    let runtime = rquickjs::Runtime::new().map_err(|e| e.to_string())?;
+    let runtime = crate::js_engine::Runtime::new().map_err(|e| e.to_string())?;
     runtime.set_memory_limit(32 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
     let deadline = Instant::now() + Duration::from_millis(5000);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
-    let context = rquickjs::Context::full(&runtime).map_err(|e| e.to_string())?;
+    let context = crate::js_engine::Context::full(&runtime).map_err(|e| e.to_string())?;
     native_functions(&context);
     let result = context.with(|ctx| {
         ctx.eval::<(), _>(bootstrap.as_bytes())
@@ -352,7 +352,7 @@ fn call_context(entry: &mut ContextEntry, code: &str) -> Result<String, String> 
         .set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
     entry.context.with(|ctx| {
         let promise = ctx
-            .eval::<rquickjs::Promise, _>(code.as_bytes())
+            .eval::<crate::js_engine::Promise, _>(code.as_bytes())
             .map_err(|e| e.to_string())?;
         promise.finish::<String>().map_err(|e| e.to_string())
     })

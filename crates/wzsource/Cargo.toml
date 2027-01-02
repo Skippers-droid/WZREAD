@@ -28,10 +28,7 @@ md-5 = "0.10"
 ego-tree = "0.6"
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-rquickjs = { version = "0.9", default-features = false, features = ["futures", "classes"] }
+boa_engine = { version = "0.21.1", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1.0", features = ["macros", "rt"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-rquickjs = { version = "0.9", default-features = false, features = ["futures", "classes", "bindgen"] }

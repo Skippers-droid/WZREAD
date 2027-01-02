@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use base64::Engine;
-use rquickjs::{Context, Function, Runtime};
+use crate::js_engine::{Context, Function, Runtime};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -180,7 +180,7 @@ fn execute_in_worker(
         .context
         .with(|ctx| {
             let promise = ctx
-                .eval::<rquickjs::Promise, _>(code.as_bytes())
+                .eval::<crate::js_engine::Promise, _>(code.as_bytes())
                 .map_err(|e| e.to_string())?;
             promise.finish::<String>().map_err(|e| e.to_string())
         })?;
@@ -699,3 +699,32 @@ async function __wz_call(method, paramsJson) {
 }
 globalThis.__wz_call = __wz_call;
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_extension_runs_with_boa() {
+        let script = r#"
+            module.exports = {
+                call(method, params) {
+                    return Promise.resolve({ method, params });
+                }
+            };
+        "#;
+        let mut contexts = HashMap::new();
+        let result = execute_in_worker(
+            &mut contexts,
+            "test",
+            "echo",
+            "[1,\"two\"]",
+            script,
+            5,
+        )
+        .unwrap();
+        assert_eq!(result["method"], "echo");
+        assert_eq!(result["params"][0], 1);
+        assert_eq!(result["params"][1], "two");
+    }
+}

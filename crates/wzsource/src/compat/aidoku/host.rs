@@ -1318,8 +1318,8 @@ enum JsCommand {
 
 struct JsContextEntry {
     at: std::time::Instant,
-    runtime: rquickjs::Runtime,
-    context: rquickjs::Context,
+    runtime: crate::js_engine::Runtime,
+    context: crate::js_engine::Context,
 }
 
 fn js_worker() -> &'static std::sync::mpsc::Sender<JsCommand> {
@@ -1329,7 +1329,7 @@ fn js_worker() -> &'static std::sync::mpsc::Sender<JsCommand> {
         std::thread::Builder::new()
             .name("wzsource-js".to_string())
             .spawn(move || {
-                use rquickjs::{Context as JsContext, Runtime as JsRuntime};
+                use crate::js_engine::{Context as JsContext, Runtime as JsRuntime};
                 let mut contexts: HashMap<i32, JsContextEntry> = HashMap::new();
                 let mut next_rid = 1i32;
                 while let Ok(cmd) = rx.recv() {
