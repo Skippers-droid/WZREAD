@@ -17,21 +17,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential \
-            curl \
-            file \
-            git \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            pkg-config \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libxdo-dev \
-            wget \
-            unzip \
-            zip
+            build-essential curl file git \
+            libayatana-appindicator3-dev librsvg2-dev patchelf \
+            pkg-config libssl-dev libwebkit2gtk-4.1-dev \
+            libgtk-3-dev libxdo-dev wget unzip zip
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -42,11 +31,44 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-            ndk;27.2.12479018
+          packages: 'platform-tools'
+
+      - name: Install Android platforms, build-tools and NDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Export Android SDK and NDK environment
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+
+      - name: Configure Android NDK C compiler for ring
+        run: |
+          NDK_BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android24-clang" >> $GITHUB_ENV
+          echo "CXX_aarch64_linux_android=$NDK_BIN/aarch64-linux-android24-clang++" >> $GITHUB_ENV
+          echo "AR_aarch64_linux_android=$NDK_BIN/llvm-ar" >> $GITHUB_ENV
+          echo "CC_armv7_linux_androideabi=$NDK_BIN/armv7a-linux-androideabi24-clang" >> $GITHUB_ENV
+          echo "CXX_armv7_linux_androideabi=$NDK_BIN/armv7a-linux-androideabi24-clang++" >> $GITHUB_ENV
+          echo "AR_armv7_linux_androideabi=$NDK_BIN/llvm-ar" >> $GITHUB_ENV
+          echo "CC_i686_linux_android=$NDK_BIN/i686-linux-android24-clang" >> $GITHUB_ENV
+          echo "CXX_i686_linux_android=$NDK_BIN/i686-linux-android24-clang++" >> $GITHUB_ENV
+          echo "AR_i686_linux_android=$NDK_BIN/llvm-ar" >> $GITHUB_ENV
+          echo "CC_x86_64_linux_android=$NDK_BIN/x86_64-linux-android24-clang" >> $GITHUB_ENV
+          echo "CXX_x86_64_linux_android=$NDK_BIN/x86_64-linux-android24-clang++" >> $GITHUB_ENV
+          echo "AR_x86_64_linux_android=$NDK_BIN/llvm-ar" >> $GITHUB_ENV
+
+      - name: Configure bindgen sysroot for Android
+        run: |
+          NDK_SYSROOT="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK_SYSROOT" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK_SYSROOT" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi=--sysroot=$NDK_SYSROOT" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS_i686_linux_android=--sysroot=$NDK_SYSROOT" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android=--sysroot=$NDK_SYSROOT" >> $GITHUB_ENV
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -122,7 +144,15 @@ jobs:
 
           mkdir -p dist
           cp "$APK" dist/WZRead-android.apk
+          echo "APK_PATH=$APK" >> $GITHUB_ENV
           echo "Android APK ready: dist/WZRead-android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WZRead-android-apk
+          path: dist/WZRead-android.apk
+          if-no-files-found: error
 
       - name: Build Linux DEB
         run: |
@@ -162,9 +192,9 @@ jobs:
 
           echo "Both Android APK and Linux DEB are ready."
 
-      - name: Upload artifacts
+      - name: Upload Linux DEB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: wzread-android-apk-linux-deb
-          path: dist/*
+          name: WZRead-linux-deb
+          path: dist/*.deb
           if-no-files-found: error
