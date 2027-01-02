@@ -17,7 +17,10 @@ export function getActiveExtensionIds(source: SourceWithExtensions): string[] {
 
 export async function fetchSources(): Promise<SourceWithExtensions[]> {
   const settings = await fetchAllSettings();
-  return settings?.sources ?? [];
+  return (settings?.sources ?? []).filter(
+    (source: SourceWithExtensions) =>
+      !String(source.source_link ?? '').trimStart().startsWith('builtin:'),
+  );
 }
 
 export function useSources() {

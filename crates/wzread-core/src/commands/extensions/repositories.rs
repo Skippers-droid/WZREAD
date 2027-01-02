@@ -9,6 +9,9 @@ use wzsource::compat::aidoku::package;
 use wzsource::compat::lnreader::LnReaderEntry;
 use wzsource::compat::paperback;
 
+use crate::db::DbConn;
+use crate::services::CompatPackageService;
+
 pub fn aidoku_root() -> PathBuf {
     crate::paths::extensions_dir()
         .unwrap_or_default()
@@ -464,13 +467,19 @@ fn compat_artifact_url(entry: &ExtensionDescriptor) -> Option<String> {
             ArtifactKind::Apk,
         )
         .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Dex)),
-        wzsource::compat::layer::CompatLayer::Auto => compat_artifact_for_kind(
-            entry,
-            entry.artifact_kind,
-        )
-        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Apk))
-        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Jar))
-        .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Dex)),
+        wzsource::compat::layer::CompatLayer::Auto => {
+            // The shared embedded JVM runs JARs natively; prefer the JAR
+            // artifact when it is ready so extensions execute on it.
+            if wzsource::compat::jvm::is_ready() {
+                if let Some(url) = compat_artifact_for_kind(entry, ArtifactKind::Jar) {
+                    return Some(url);
+                }
+            }
+            compat_artifact_for_kind(entry, entry.artifact_kind)
+                .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Apk))
+                .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Jar))
+                .or_else(|| compat_artifact_for_kind(entry, ArtifactKind::Dex))
+        }
     }
 }
 
@@ -614,7 +623,13 @@ pub fn register_compat_package(extension_id: &str) -> Result<()> {
     let allowed: &[&str] = match layer {
         wzsource::compat::layer::CompatLayer::Java => &["jar"],
         wzsource::compat::layer::CompatLayer::Apk => &["apk", "dex"],
-        wzsource::compat::layer::CompatLayer::Auto => &["apk", "jar", "dex"],
+        wzsource::compat::layer::CompatLayer::Auto => {
+            if wzsource::compat::jvm::is_ready() {
+                &["jar", "apk", "dex"]
+            } else {
+                &["apk", "jar", "dex"]
+            }
+        }
     };
     paths.retain(|path| {
         path.extension()
@@ -650,7 +665,109 @@ pub fn register_compat_package(extension_id: &str) -> Result<()> {
         .compat_engine()
         .register_path(&compat_id(&native_id), &path)
         .map_err(|error| anyhow!(error.to_string()))?;
+    // Persist the package record in SQL so it survives app restarts.
+    // The in-memory engine cache alone is lost on restart.
+    if let Ok(pool) = crate::accounts::system::pool() {
+        if let Ok(conn) = DbConn::get(&pool) {
+            if let Err(error) =
+                CompatPackageService::save(&conn, &native_id, &path.to_string_lossy())
+            {
+                tracing::warn!(
+                    "Failed to persist compat package '{}' to database: {}",
+                    native_id,
+                    error
+                );
+            }
+        }
+    }
     Ok(())
+}
+
+/// Restore compatibility packages from the SQL record (system.db →
+/// compat_packages) so installed extensions survive app restarts.
+///
+/// Packages installed before SQL persistence existed are backfilled from
+/// the compat directory on disk. Records whose artifact is missing are
+/// dropped. Returns the number of packages successfully restored.
+
+/// Initialize the shared embedded JVM used to run Tachiyomi compat
+/// extension JARs (popular/search/details/pages). The bridge directory is
+/// `WZREAD_JVM_BRIDGE_DIR` or `<app_data>/jvm-bridge`. Warn-and-continue on
+/// failure: compat sources fall back to the custom VM when the JVM is not
+/// ready.
+pub fn init_shared_jvm_bridge() {
+    let dir = std::env::var("WZREAD_JVM_BRIDGE_DIR")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(|| crate::paths::app_data_dir().map(|d| d.join("jvm-bridge")));
+    let Some(dir) = dir else {
+        return;
+    };
+    if !dir.join("api.jar").is_file() {
+        tracing::debug!(
+            "JVM bridge dir {} has no api.jar; shared JVM bridge disabled",
+            dir.display()
+        );
+        return;
+    }
+    match wzsource::compat::jvm::init_shared_from_dir(&dir) {
+        Ok(()) => tracing::info!("Shared JVM bridge ready at {}", dir.display()),
+        Err(e) => tracing::warn!(
+            "Failed to start shared JVM bridge: {e}; compat extensions will use the custom VM"
+        ),
+    }
+}
+
+pub fn restore_compat_packages() -> usize {
+    let Ok(pool) = crate::accounts::system::pool() else {
+        return 0;
+    };
+    let Ok(conn) = DbConn::get(&pool) else {
+        return 0;
+    };
+
+    // Backfill SQL records for packages installed on disk before SQL
+    // persistence existed. register_compat_package also persists the record.
+    if let Ok(entries) = std::fs::read_dir(compat_root()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let native_id = compat_native_id(name);
+            let known = CompatPackageService::path_for(&conn, &native_id)
+                .ok()
+                .flatten()
+                .is_some();
+            if !known {
+                let _ = register_compat_package(&native_id);
+            }
+        }
+    }
+
+    let Ok(records) = CompatPackageService::all(&conn) else {
+        return 0;
+    };
+    let mut restored = 0;
+    for record in records {
+        let path = PathBuf::from(&record.path);
+        if !path.is_file() {
+            // Artifact is gone — drop the stale record.
+            let _ = CompatPackageService::remove(&conn, &record.id);
+            continue;
+        }
+        if wzsource::compat::registry()
+            .compat_engine()
+            .register_path(&compat_id(&record.id), &path)
+            .is_ok()
+        {
+            restored += 1;
+        }
+    }
+    restored
 }
 
 pub async fn install_compat_extension(
@@ -743,6 +860,17 @@ pub fn uninstall_compat_extension(extension_id: &str) -> Result<()> {
     wzsource::compat::registry()
         .compat_engine()
         .unregister(&compat_id(&native_id));
+    if let Ok(pool) = crate::accounts::system::pool() {
+        if let Ok(conn) = DbConn::get(&pool) {
+            if let Err(error) = CompatPackageService::remove(&conn, &native_id) {
+                tracing::warn!(
+                    "Failed to remove compat package '{}' from database: {}",
+                    native_id,
+                    error
+                );
+            }
+        }
+    }
     crate::commands::source::invalidate_catalog_cache();
     Ok(())
 }

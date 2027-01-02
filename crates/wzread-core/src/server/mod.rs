@@ -184,6 +184,14 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
     register_extension_transport();
     install_core_hooks();
     crate::commands::settings::apply_extension_site_policy();
+    crate::commands::extensions::repositories::init_shared_jvm_bridge();
+    let restored_compat = crate::commands::extensions::repositories::restore_compat_packages();
+    if restored_compat > 0 {
+        tracing::info!(
+            "Restored {} compatibility package(s) from disk",
+            restored_compat
+        );
+    }
 
     let (bound_port, handle) =
         web::serve_on(&config.bind.ip().to_string(), port, token.clone())?;

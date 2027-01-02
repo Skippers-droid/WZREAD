@@ -45,8 +45,14 @@ Built with **Tauri, Rust, and React**, WZRead is designed to be fast, lightweigh
 | **Custom Themes** | Adjust the app's appearance through the available theme settings. |
 | **Flexible Reading Experience** | Combine supported reading modes, visual filters, fonts, and themes to create an environment that suits your preferences. |
 
-## Disclaimer
 
-WZRead does not host, store, or distribute third-party content through its developers. Content sources are provided through third-party extensions, and their availability and behavior depend on the respective extensions and services.
+### JVM and init time
 
-Users are responsible for the extensions they install and how they access and use third-party content. Please respect applicable laws, copyright regulations, and the terms of service of the websites and services you use.
+| Operation | Time |
+| --- | --- |
+| JVM startup (first init, one-time) | ~183 ms |
+| First extension load (class loading + DI setup) | ~2.5 s |
+| Popular page, cached instance | 0.06–1.8 s |
+| Manga info (354 chapters) | ~1.1 s |
+| Chapter images | ~0.95 s |
+| New extension first load | ~1.4 s |

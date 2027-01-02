@@ -13,6 +13,13 @@ pub async fn media_server_status(pool: &DbPool) -> Result<Value, String> {
     let provider = SettingsService::get_setting::<String>(&conn, "media_server_provider")
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "none".to_string());
+    let provider = if provider == "anikoto" {
+        SettingsService::set_setting(&conn, "media_server_provider", &"none")
+            .map_err(|e| e.to_string())?;
+        "none".to_string()
+    } else {
+        provider
+    };
     let jellyfin_url = SettingsService::get_setting::<String>(&conn, "jellyfin_url")
         .ok()
         .flatten()
@@ -36,7 +43,6 @@ pub fn media_server_save(
 ) -> Result<Value, String> {
     let provider = match provider.trim().to_ascii_lowercase().as_str() {
         "jellyfin" => "jellyfin",
-        "anikoto" => "anikoto",
         "animeheaven" => "animeheaven",
         "allanime" => "allanime",
         _ => "none",

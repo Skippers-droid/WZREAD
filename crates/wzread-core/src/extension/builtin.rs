@@ -16,24 +16,6 @@ pub struct BuiltinSource {
 
 pub const BUILTINS: &[BuiltinSource] = &[
     BuiltinSource {
-        id: "anikoto",
-        name: "Anikoto",
-        description: "Anikoto anime streaming source",
-        version: "1.0.0",
-        sites: &[
-            "anikoto.net",
-            "cdn.anipixcdn.co",
-            "megaplay.buzz",
-            "vidwish.live",
-            "vidtube.site",
-            "megacloud.blog",
-            "megacloud.bloggy.click",
-            "megacloud-api-nine.vercel.app",
-            "raw.githubusercontent.com",
-        ],
-        script: include_str!("builtin/anikoto.cjs"),
-    },
-    BuiltinSource {
         id: "animeheaven",
         name: "AnimeHeaven",
         description: "AnimeHeaven anime streaming source",
@@ -157,8 +139,33 @@ pub fn install(pool: &DbPool, b: &BuiltinSource) -> Result<Value, String> {
     }))
 }
 
+fn remove_legacy_anikoto(conn: &DbConn) -> Result<(), String> {
+    conn.conn()
+        .execute(
+            "DELETE FROM loaded_extension
+             WHERE extension_id IN (?1, ?2)
+                OR source_id IN (SELECT id FROM source WHERE source_link = ?3)",
+            params!["anikoto", "builtin:anikoto", "builtin:anikoto"],
+        )
+        .map_err(|e| e.to_string())?;
+    conn.conn()
+        .execute(
+            "DELETE FROM source WHERE source_link = ?1",
+            params!["builtin:anikoto"],
+        )
+        .map_err(|e| e.to_string())?;
+    conn.conn()
+        .execute(
+            "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+            params!["media_server_provider", "\"anikoto\""],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn ensure_installed(pool: &DbPool) -> Result<(), String> {
-    let _ = pool;
+    let conn = DbConn::get(pool).map_err(|e| e.to_string())?;
+    remove_legacy_anikoto(&conn)?;
     for builtin in BUILTINS {
         ensure_script_installed(builtin)?;
     }

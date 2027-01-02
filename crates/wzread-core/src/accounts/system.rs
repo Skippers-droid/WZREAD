@@ -129,6 +129,13 @@ pub fn ensure_schema(pool: &DbPool) -> anyhow::Result<()> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS compat_packages (
+            id TEXT PRIMARY KEY,
+            path TEXT NOT NULL,
+            installed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
         "#,
     )?;
 

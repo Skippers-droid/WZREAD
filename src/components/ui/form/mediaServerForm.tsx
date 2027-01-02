@@ -20,8 +20,8 @@ import BlockIcon from '@mui/icons-material/Block'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked'
 
-type MediaProvider = 'none' | 'jellyfin' | 'anikoto' | 'animeheaven' | 'allanime'
-type BuiltinExtension = 'anikoto' | 'animeheaven' | 'allanime'
+type MediaProvider = 'none' | 'jellyfin' | 'animeheaven' | 'allanime'
+type BuiltinExtension = 'animeheaven' | 'allanime'
 
 interface MediaServerStatus {
   provider: MediaProvider
@@ -40,25 +40,22 @@ interface JellyfinTestResult {
 const PROVIDER_OPTIONS: { id: MediaProvider; label: string; description: string }[] = [
   { id: 'none', label: 'None', description: 'Disable media server integration' },
   { id: 'jellyfin', label: 'Jellyfin', description: 'Stream from your own Jellyfin server' },
-  { id: 'anikoto', label: 'Anikoto', description: 'Built-in anime source extension' },
   { id: 'animeheaven', label: 'AnimeHeaven', description: 'Built-in anime source extension' },
   { id: 'allanime', label: 'AllAnime', description: 'Built-in anime source extension' },
 ]
 
 const BUILTIN_DESCRIPTIONS: Record<BuiltinExtension, string> = {
-  anikoto: 'Anikoto provides anime search and streaming through the built-in extension runtime.',
   animeheaven: 'AnimeHeaven provides anime search and streaming through the built-in extension runtime.',
   allanime: 'AllAnime provides anime search and streaming through the built-in extension runtime.',
 }
 
 const BUILTIN_LABELS: Record<BuiltinExtension, string> = {
-  anikoto: 'Anikoto',
   animeheaven: 'AnimeHeaven',
   allanime: 'AllAnime',
 }
 
 function isBuiltinExtension(value: MediaProvider): value is BuiltinExtension {
-  return value === 'anikoto' || value === 'animeheaven' || value === 'allanime'
+  return value === 'animeheaven' || value === 'allanime'
 }
 
 export function MediaServerForm() {

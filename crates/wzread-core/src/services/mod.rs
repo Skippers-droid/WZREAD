@@ -1,5 +1,6 @@
 mod backup_service;
 mod comic_service;
+mod compat_package_service;
 mod download_service;
 mod library_update;
 mod reading_history_service;
@@ -10,6 +11,7 @@ pub mod store;
 pub use backup_service::BackupService;
 pub use comic_service::ComicService;
 pub use comic_service::{normalize_status, parse_comic_date};
+pub use compat_package_service::{CompatPackageRecord, CompatPackageService};
 pub use download_service::DownloadService;
 pub use library_update::{
     apply_chapter_diff, ChapterDiff, ChapterEntry, clear_feed_flags, compute_next_check_interval,

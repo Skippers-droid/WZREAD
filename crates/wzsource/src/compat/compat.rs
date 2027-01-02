@@ -211,6 +211,7 @@ impl CompatRuntime {
         if create_entries.is_empty() {
             let names = operation_names(operation);
             let candidates = entries(&package, &names)?;
+            let entry_chain = entry_chain_classes(&package);
             tracing::debug!(
                 "No createSources found, trying direct Generated class. Candidates: {:?}",
                 candidates.iter().map(|c| format!("{}.{}", c.class_name, c.name)).collect::<Vec<_>>()
@@ -221,10 +222,15 @@ impl CompatRuntime {
                     tracing::debug!("Skipping static method {}.{}", candidate.class_name, candidate.name);
                     continue;
                 }
-                if !candidate.class_name.contains("Generated")
-                    && !candidate.class_name.contains("Extension")
-                {
-                    tracing::debug!("Skipping non-Generated class {}.{}", candidate.class_name, candidate.name);
+                // New Keiyoushi builds may declare the operations on obfuscated
+                // superclasses of the Generated class (e.g. `Lu0;`), so also accept
+                // any class in the Generated/Extension inheritance chain.
+                let named_entry = candidate.class_name.contains("Generated")
+                    || candidate.class_name.contains("Extension");
+                let in_entry_chain = entry_chain
+                    .contains(&crate::compat::java::normalize_class_name(&candidate.class_name));
+                if !named_entry && !in_entry_chain {
+                    tracing::debug!("Skipping class outside entry hierarchy {}.{}", candidate.class_name, candidate.name);
                     continue;
                 }
                 let Some(args) = arguments_for(&candidate, operation, &input) else {
@@ -319,6 +325,33 @@ impl CompatRuntime {
     }
 }
 
+
+impl CompatRuntime {
+    /// Resolve the shared-JVM route for a tachiyomi compat source, if the
+    /// JVM bridge is initialized and the registered artifact is a JAR
+    /// (the embedded JVM runs JARs, not APK/DEX).
+    fn jvm_route(&self, src: &SourceId) -> Option<(std::path::PathBuf, String)> {
+        if !crate::compat::jvm::is_ready() {
+            return None;
+        }
+        let id = normalize_id(&src.0);
+        if !id.starts_with("eu.kanade.tachiyomi.") && !id.starts_with("eu.kanade.mihon.") {
+            return None;
+        }
+        let path = self.package_paths.lock().ok()?.get(&id).cloned()?;
+        let is_jar = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("jar"))
+            .unwrap_or(false);
+        if !is_jar {
+            return None;
+        }
+        let class_name = crate::compat::jvm::entry_class_from_jar(&path).ok()?;
+        Some((path, class_name))
+    }
+}
+
 impl SourceRuntime for CompatRuntime {
     fn kind(&self) -> EngineKind {
         EngineKind::Compat
@@ -333,6 +366,15 @@ impl SourceRuntime for CompatRuntime {
     }
 
     fn search<'a>(&'a self, src: &'a SourceId, query: &'a str) -> SourceFuture<'a, PageResult> {
+        if let Some(route) = self.jvm_route(src) {
+            return Box::pin(crate::compat::jvm::page_result(
+                route.0,
+                route.1,
+                crate::compat::jvm::PageKind::Search,
+                1,
+                query.to_string(),
+            ));
+        }
         Box::pin(async move {
             let value = self.run_operation(
                 src,
@@ -350,6 +392,15 @@ impl SourceRuntime for CompatRuntime {
     }
 
     fn popular<'a>(&'a self, src: &'a SourceId, page: i64) -> SourceFuture<'a, PageResult> {
+        if let Some(route) = self.jvm_route(src) {
+            return Box::pin(crate::compat::jvm::page_result(
+                route.0,
+                route.1,
+                crate::compat::jvm::PageKind::Popular,
+                page,
+                String::new(),
+            ));
+        }
         Box::pin(async move {
             let value = self.run_operation(
                 src,
@@ -367,6 +418,15 @@ impl SourceRuntime for CompatRuntime {
     }
 
     fn latest<'a>(&'a self, src: &'a SourceId, page: i64) -> SourceFuture<'a, PageResult> {
+        if let Some(route) = self.jvm_route(src) {
+            return Box::pin(crate::compat::jvm::page_result(
+                route.0,
+                route.1,
+                crate::compat::jvm::PageKind::Latest,
+                page,
+                String::new(),
+            ));
+        }
         Box::pin(async move {
             let value = self.run_operation(
                 src,
@@ -389,6 +449,15 @@ impl SourceRuntime for CompatRuntime {
         filter: &'a str,
         page: i64,
     ) -> SourceFuture<'a, PageResult> {
+        if let Some(route) = self.jvm_route(src) {
+            return Box::pin(crate::compat::jvm::page_result(
+                route.0,
+                route.1,
+                crate::compat::jvm::PageKind::Search,
+                page,
+                filter.to_string(),
+            ));
+        }
         Box::pin(async move {
             let value = self.run_operation(
                 src,
@@ -410,6 +479,9 @@ impl SourceRuntime for CompatRuntime {
     }
 
     fn manga_info<'a>(&'a self, src: &'a SourceId, book: &'a str) -> SourceFuture<'a, BookInfo> {
+        if let Some(route) = self.jvm_route(src) {
+            return Box::pin(crate::compat::jvm::book_info(route.0, route.1, book.to_string()));
+        }
         Box::pin(async move {
             let value = self.run_operation(
                 src,
@@ -434,6 +506,15 @@ impl SourceRuntime for CompatRuntime {
         page: i64,
         per_page: i64,
     ) -> SourceFuture<'a, ChapterImagesResult> {
+        if let Some(route) = self.jvm_route(src) {
+            return Box::pin(crate::compat::jvm::chapter_images(
+                route.0,
+                route.1,
+                ch.to_string(),
+                page,
+                per_page,
+            ));
+        }
         Box::pin(async move {
             let value = self.run_operation(
                 src,
@@ -515,6 +596,53 @@ fn normalize_id(raw: &str) -> String {
         }
     }
     value.to_string()
+}
+
+/// Normalized names of every class in the inheritance chain of a
+/// Generated/Extension entry class. New Keiyoushi builds declare the source
+/// operations on obfuscated superclasses instead of on the Generated class
+/// itself, so candidates must be matched against the whole chain.
+fn entry_chain_classes(package: &Package) -> std::collections::HashSet<String> {
+    let mut chain = std::collections::HashSet::new();
+    for dex in &package.dex_files {
+        for class in dex.classes() {
+            let simple = class
+                .class_name
+                .trim_start_matches('L')
+                .trim_end_matches(';');
+            if !simple.contains("Generated") && !simple.contains("Extension") {
+                continue;
+            }
+            let mut current = Some(class.class_name.clone());
+            let mut remaining = dex.classes().len().saturating_add(1);
+            while remaining > 0 {
+                remaining -= 1;
+                let Some(name) = current else { break };
+                chain.insert(crate::compat::java::normalize_class_name(&name));
+                let Some(def) = dex.find_class(&name) else { break };
+                current = def.superclass_name.clone();
+            }
+        }
+    }
+    if let Ok(classes) = package.parsed_java_classes() {
+        for class in classes {
+            if !class.name.contains("Generated") && !class.name.contains("Extension") {
+                continue;
+            }
+            let mut current = Some(class.name.clone());
+            let mut remaining = classes.len().saturating_add(1);
+            while remaining > 0 {
+                remaining -= 1;
+                let Some(name) = current else { break };
+                chain.insert(crate::compat::java::normalize_class_name(&name));
+                let Some(def) = classes.iter().find(|candidate| candidate.name == name) else {
+                    break;
+                };
+                current = def.super_name.clone();
+            }
+        }
+    }
+    chain
 }
 
 fn entries(package: &Package, names: &[&str]) -> SourceResult<Vec<EntryPoint>> {

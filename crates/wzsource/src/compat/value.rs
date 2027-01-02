@@ -249,3 +249,52 @@ fn float_json(value: f64) -> JsonValue {
         .map(JsonValue::Number)
         .unwrap_or(JsonValue::Null)
 }
+
+/// Convert a plain JSON value (e.g. returned by the JVM bridge) into the
+/// compat `Value` model. This is the reverse of `value_to_json`:
+/// booleans become `Int(0/1)`, integral numbers become `Int`/`Long`,
+/// fractional numbers become `Double`, objects become `Map`.
+pub fn json_to_value(json: &JsonValue) -> Result<Value> {
+    json_to_value_at(json, 0)
+}
+
+fn json_to_value_at(json: &JsonValue, depth: usize) -> Result<Value> {
+    if depth > MAX_JSON_DEPTH {
+        bail!("JSON value exceeds the nesting limit");
+    }
+    Ok(match json {
+        JsonValue::Null => Value::Null,
+        JsonValue::Bool(b) => Value::Int(i32::from(*b)),
+        JsonValue::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                if i >= i32::MIN as i64 && i <= i32::MAX as i64 {
+                    Value::Int(i as i32)
+                } else {
+                    Value::Long(i)
+                }
+            } else if let Some(u) = n.as_u64() {
+                if u <= i32::MAX as u64 {
+                    Value::Int(u as i32)
+                } else if u <= i64::MAX as u64 {
+                    Value::Long(u as i64)
+                } else {
+                    Value::Double(u as f64)
+                }
+            } else {
+                Value::Double(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        JsonValue::String(s) => Value::String(s.clone()),
+        JsonValue::Array(items) => Value::List(
+            items
+                .iter()
+                .map(|item| json_to_value_at(item, depth + 1))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        JsonValue::Object(map) => Value::Map(
+            map.iter()
+                .map(|(k, v)| Ok((k.clone(), json_to_value_at(v, depth + 1)?)))
+                .collect::<Result<BTreeMap<_, _>>>()?,
+        ),
+    })
+}

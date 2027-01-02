@@ -238,6 +238,15 @@ pub fn setup(app: &mut tauri::App) -> Result<(), String> {
             .map(|asset| (asset.mime_type.to_string(), asset.bytes.to_vec()))
     }));
     crate::commands::settings::apply_extension_site_policy();
+    wzread_core::commands::extensions::repositories::init_shared_jvm_bridge();
+    let restored_compat =
+        wzread_core::commands::extensions::repositories::restore_compat_packages();
+    if restored_compat > 0 {
+        tracing::info!(
+            "Restored {} compatibility package(s) from disk",
+            restored_compat
+        );
+    }
 
     let main_config = &app.config().app.windows[0];
 

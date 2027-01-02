@@ -92,7 +92,14 @@ impl<'a> DexEngine<'a> {
             crate::compat::host::clear_continuation_result();
             let mut suspend_args = args;
             suspend_args.push(Value::object("kotlin.coroutines.Continuation"));
-            let _ = vm.execute_method(method_index, receiver, suspend_args);
+            if let Err(error) = vm.execute_method(method_index, receiver, suspend_args) {
+                tracing::debug!(
+                    "suspend method {}.{} execution failed: {}",
+                    method_ref.class_name,
+                    method_ref.name,
+                    error
+                );
+            }
             if let Some(result) = crate::compat::host::take_continuation_result() {
                 return Ok(result);
             }

@@ -7,6 +7,7 @@ pub mod engine;
 pub mod host;
 pub mod index;
 pub mod java;
+pub mod jvm;
 pub mod lnreader;
 pub mod layer;
 pub mod package;
