@@ -1,0 +1,170 @@
+name: WZRead Android APK + Linux DEB
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            git \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            pkg-config \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libxdo-dev \
+            wget \
+            unzip \
+            zip
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;27.2.12479018
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: |
+            aarch64-linux-android
+            armv7-linux-androideabi
+            i686-linux-android
+            x86_64-linux-android
+            x86_64-unknown-linux-gnu
+
+      - name: Restore Rust and Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            target
+          key: ${{ runner.os }}-cargo-gradle-${{ hashFiles('**/Cargo.lock', '**/bun.lock', '**/bun.lockb') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-gradle-
+
+      - name: Install frontend dependencies
+        run: |
+          if [ ! -f bun.lock ] && [ ! -f bun.lockb ]; then
+            echo "ERROR: Bun lockfile not found at repository root."
+            ls -la
+            exit 1
+          fi
+          bun install --frozen-lockfile
+
+      - name: Initialize Android project if missing
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            echo "Initializing Tauri Android support..."
+            bun run tauri android init --ci
+          fi
+          if [ ! -f src-tauri/gen/android/gradlew ]; then
+            echo "ERROR: Android Gradle wrapper was not generated."
+            find src-tauri/gen/android -maxdepth 4 -type f -print || true
+            exit 1
+          fi
+
+      - name: Build Android APK
+        run: |
+          echo "Building Android release APK..."
+          bun run tauri android build --apk
+
+          APK="$(find src-tauri/gen/android -type f \
+            -path '*/build/outputs/apk/*' \
+            -name '*.apk' \
+            ! -name '*-unsigned.apk' \
+            -print -quit)"
+
+          if [ -z "$APK" ]; then
+            APK="$(find src-tauri/gen/android -type f \
+              -path '*/build/outputs/apk/*' \
+              -name '*.apk' \
+              -print -quit)"
+          fi
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: No Android APK was generated."
+            find src-tauri/gen/android -type f -name '*.apk' -print || true
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$APK" dist/WZRead-android.apk
+          echo "Android APK ready: dist/WZRead-android.apk"
+
+      - name: Build Linux DEB
+        run: |
+          echo "Building Linux DEB..."
+          bun run tauri build --bundles deb
+
+          DEB="$(find target/release/bundle/deb -maxdepth 1 \
+            -type f -name '*.deb' -print -quit)"
+
+          if [ -z "$DEB" ]; then
+            echo "ERROR: Linux DEB was not generated."
+            find target -type f -name '*.deb' -print || true
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$DEB" dist/
+          if [ -f "${DEB}.sig" ]; then
+            cp "${DEB}.sig" dist/
+          fi
+          echo "Linux DEB ready: $DEB"
+
+      - name: Verify artifacts
+        run: |
+          echo "=== Artifacts ready ==="
+          find dist -maxdepth 1 -type f -printf '%f (%s bytes)\n'
+
+          if [ ! -s dist/WZRead-android.apk ]; then
+            echo "ERROR: Android APK is missing or empty."
+            exit 1
+          fi
+
+          if ! find dist -maxdepth 1 -type f -name '*.deb' -print -quit | grep -q .; then
+            echo "ERROR: Linux DEB is missing."
+            exit 1
+          fi
+
+          echo "Both Android APK and Linux DEB are ready."
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wzread-android-apk-linux-deb
+          path: dist/*
+          if-no-files-found: error
